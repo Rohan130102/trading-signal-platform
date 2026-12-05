@@ -13,7 +13,13 @@ import { STATUS_GROUPS, symbolList } from './signals-feed.js';
 import { MAX_SUBSCRIPTION_DAYS, MAX_TRIAL_DAYS } from './subscription.js';
 import { ENQUIRY_STATUSES, supportEmailField, supportWhatsappField } from './support.js';
 import { TEMPLATE_KINDS, TEMPLATE_TONES } from './templates.js';
-import { DEFAULT_TRADE_TYPE, TRADE_TYPES } from './trade-type.js';
+import {
+  DEFAULT_TRADE_CATEGORY,
+  DEFAULT_TRADE_TYPE,
+  PUBLISH_MODES,
+  TRADE_CATEGORIES,
+  TRADE_TYPES,
+} from './trade-type.js';
 import { TRAIL_INSTRUCTION_PRESETS } from './stop-loss.js';
 
 /**
@@ -106,6 +112,10 @@ export const signalFieldsSchema = z.strictObject({
   priority: z.enum(PRIORITIES).default('NORMAL'),
   /** Scalping, intraday or swing. Older admin apps do not send it: they get the default the form shows. */
   tradeType: z.enum(TRADE_TYPES).default(DEFAULT_TRADE_TYPE),
+  /** Regular or positional. Older admin apps do not send it: their trades are regular. */
+  category: z.enum(TRADE_CATEGORIES).default(DEFAULT_TRADE_CATEGORY),
+  /** LIVE goes to subscribers. TRIAL is an administrators-only test. Chosen explicitly, never by default. */
+  publishMode: z.enum(PUBLISH_MODES).default('LIVE'),
   templateId: z.uuid().nullable().optional(),
   commentary: comment,
   /**
@@ -147,6 +157,11 @@ export const publishSignalSchema = signalFieldsSchema
      * administrator activates it or its entry window ends. Omitted: the platform's start mode decides.
      */
     activateOnPublish: z.boolean().optional(),
+    /**
+     * Publishing a tested setup for real: the trial it was copied from. Only ever a new live trade with its own
+     * reference; recorded in the audit log, and nothing of the trial reaches subscribers.
+     */
+    basedOnTrialId: z.uuid().optional(),
   })
   .superRefine(requireLevels);
 
@@ -161,6 +176,8 @@ export const draftSchema = z.strictObject({
   stopLoss: z.string().max(32).nullable().optional(),
   priority: z.enum(PRIORITIES).optional(),
   tradeType: z.enum(TRADE_TYPES).nullable().optional(),
+  category: z.enum(TRADE_CATEGORIES).optional(),
+  publishMode: z.enum(PUBLISH_MODES).optional(),
   templateId: z.uuid().nullable().optional(),
   commentary: comment,
 });
@@ -460,6 +477,8 @@ export const historyQuery = z.object({
   symbols: symbolList,
   direction: z.enum(DIRECTIONS).optional(),
   tradeType: z.enum(TRADE_TYPES).optional(),
+  /** Regular or positional only. Left out: both. */
+  category: z.enum(TRADE_CATEGORIES).optional(),
   status: z.enum(TRADE_STATUSES).optional(),
   group: z.enum(STATUS_GROUPS).default('ALL'),
   /** HIDDEN: only what this subscriber hid or cleared. SHOWN: everything else. ALL: both, marked. */
@@ -475,6 +494,8 @@ export const historyQuery = z.object({
 });
 export const adminTradesQuery = historyQuery.extend({
   live: z.enum(['true', 'false']).optional(),
+  /** Administrators only. ANY lists real and trial trades together, each marked. */
+  mode: z.enum(['ANY', ...PUBLISH_MODES]).default('ANY'),
 });
 export const eventTypeSchema = z.enum(EVENT_TYPES);
 
@@ -507,6 +528,8 @@ export const preferencesSchema = z.strictObject({
   pushUpdates: z.boolean(),
   pushClosures: z.boolean(),
   pushAnnouncements: z.boolean(),
+  /** Alerts about positional trades. Older apps do not send it, and then it is left as it was. */
+  pushPositional: z.boolean().optional(),
   hidePreview: z.boolean(),
 });
 
@@ -565,6 +588,8 @@ export const performanceQuery = z.object({
   symbol: z.string().trim().max(24).optional(),
   /** Every trade of that type in the period. Trades without a type are counted only when no type is chosen. */
   tradeType: z.enum(TRADE_TYPES).optional(),
+  /** Regular and positional trades have separate records, never combined. Trial trades are never counted. */
+  category: z.enum(TRADE_CATEGORIES).default(DEFAULT_TRADE_CATEGORY),
 });
 
 export const auditQuery = z.object({

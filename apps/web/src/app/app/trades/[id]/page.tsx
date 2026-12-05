@@ -1,13 +1,19 @@
 'use client';
 
 import type { TradeDetail } from '@signaldesk/domain';
-import { STATUS_LABELS } from '@signaldesk/domain';
+import { POSITIONAL_RISK_NOTE, STATUS_LABELS } from '@signaldesk/domain';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { DirectionBadge, Levels, OutcomeSummary, StatusBadge, Timeline } from '@/components/trade';
-import { ScreenshotStrip, StopPanel, TradeTypeBadge } from '@/components/trade-extras';
+import {
+  PositionalBadge,
+  ScreenshotStrip,
+  StopPanel,
+  TradeDisclaimer,
+  TradeTypeBadge,
+} from '@/components/trade-extras';
 import { Badge, Card, ErrorState, Loading } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
@@ -56,12 +62,14 @@ export default function TradePage() {
           <DirectionBadge direction={t.direction} large />
           <h1 className="text-[22px] font-semibold tracking-tight">{t.symbol}</h1>
           <TradeTypeBadge type={t.tradeType} />
+          <PositionalBadge category={t.category} />
           <StatusBadge status={t.status} />
           {t.priority === 'PRIORITY' && <Badge tone="update">Priority</Badge>}
         </div>
         <p className="mt-1 text-[13px] text-muted">
           <span className="num">{t.ref}</span> · Published {formatDateTime(t.publishedAt)}
         </p>
+        {t.category === 'POSITIONAL' && <p className="mt-1.5 text-[13px] text-gold">{POSITIONAL_RISK_NOTE}</p>}
       </header>
 
       <Card className="mt-4 p-4 sm:p-5">
@@ -110,7 +118,8 @@ export default function TradePage() {
         </h2>
         <Timeline events={t.events} />
       </section>
-      <p className="mt-8 text-xs leading-relaxed text-subtle">
+      <TradeDisclaimer category={t.category} className="mt-8" />
+      <p className="mt-3 text-xs leading-relaxed text-subtle">
         General information, not personal advice. You decide whether to act on it. Prices can move before you read this.{' '}
         <Link href="/disclosures" className="underline">
           Risk disclosure

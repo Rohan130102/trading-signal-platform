@@ -154,6 +154,8 @@ export function toTradeSummary(row: TradeWithLast, extras: TradeExtras = NO_EXTR
     lastEventTitle: last?.title ?? null,
     updatesCount: Math.max(0, (row._count?.events ?? 1) - 1),
     tradeType: row.tradeType ?? null,
+    category: row.category,
+    publishMode: row.publishMode,
     stopUpdatedAt: extras.stopUpdatedAt,
     latestInstruction: extras.latestInstruction,
     attachmentCount: extras.attachmentCount,

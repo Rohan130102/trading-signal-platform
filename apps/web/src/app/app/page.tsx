@@ -1,6 +1,14 @@
 'use client';
 
-import { TITLES, TRADE_TYPE_LABELS, type TradeSummary, type TradeType } from '@signaldesk/domain';
+import {
+  POSITIONAL_RISK_NOTE,
+  POSITIONAL_SUBLABEL,
+  TITLES,
+  type TradeCategory,
+  TRADE_TYPE_LABELS,
+  type TradeSummary,
+  type TradeType,
+} from '@signaldesk/domain';
 import { useQuery } from '@tanstack/react-query';
 import { Activity } from 'lucide-react';
 import Link from 'next/link';
@@ -8,7 +16,7 @@ import { useState } from 'react';
 import { TradeCard } from '@/components/trade';
 import { TradeTypeFilter } from '@/components/trade-extras';
 import { PushPrompt } from '@/components/subscriber/push-prompt';
-import { buttonClass, EmptyState, ErrorState, Loading, PageHeader } from '@/components/ui';
+import { buttonClass, EmptyState, ErrorState, Loading, PageHeader, Segmented } from '@/components/ui';
 import { api } from '@/lib/api';
 
 function Group({ id, title, trades }: { id: string; title: string; trades: TradeSummary[] }) {
@@ -31,6 +39,10 @@ function Group({ id, title, trades }: { id: string; title: string; trades: Trade
   );
 }
 
+function Count({ n }: { n: number }) {
+  return n > 0 ? <span className="num text-xs font-medium opacity-70">{n}</span> : null;
+}
+
 /**
  * Live trades only: those in progress first, then those still to start. A trade leaves this page the moment it
  * closes and is in History straight away; nothing is listed twice.
@@ -41,9 +53,13 @@ export default function SignalsPage() {
     queryFn: () => api.get<{ trades: TradeSummary[] }>('/trades/active'),
   });
   const [type, setType] = useState<TradeType | null>(null);
+  const [kind, setKind] = useState<TradeCategory>('REGULAR');
   const all = active.data?.trades ?? [];
-  // Live trades are few, so the type filter works on what is already here and live updates keep flowing in.
-  const trades = type ? all.filter((t) => t.tradeType === type) : all;
+  // Live trades are few, so the filters work on what is already here and live updates keep flowing in.
+  // Positional trades ("Big Moves") have their own tab: a different kind of opportunity, never mixed in.
+  const positionalCount = all.filter((t) => t.category === 'POSITIONAL').length;
+  const ofKind = all.filter((t) => t.category === kind);
+  const trades = type ? ofKind.filter((t) => t.tradeType === type) : ofKind;
   const running = trades.filter((t) => t.status !== 'PUBLISHED');
   const upcoming = trades.filter((t) => t.status === 'PUBLISHED');
   return (
@@ -52,8 +68,50 @@ export default function SignalsPage() {
       <PushPrompt />
       {active.isPending && <Loading rows={3} label="Loading signals" />}
       {active.isError && <ErrorState error={active.error} onRetry={() => void active.refetch()} />}
-      {active.isSuccess && all.length > 0 && <TradeTypeFilter value={type} onChange={setType} className="mb-4" />}
-      {active.isSuccess && all.length > 0 && trades.length === 0 && type && (
+      {active.isSuccess && (
+        <Segmented<TradeCategory>
+          label="Kind of trade"
+          value={kind}
+          onChange={setKind}
+          className="mb-3 sm:max-w-sm"
+          options={[
+            {
+              value: 'REGULAR',
+              label: (
+                <>
+                  Signals <Count n={all.length - positionalCount} />
+                </>
+              ),
+            },
+            {
+              value: 'POSITIONAL',
+              label: (
+                <>
+                  Positional <Count n={positionalCount} />
+                </>
+              ),
+              activeClassName: 'bg-gold-soft text-gold font-semibold',
+            },
+          ]}
+        />
+      )}
+      {active.isSuccess && kind === 'POSITIONAL' && (
+        <p className="mb-4 rounded-lg border border-gold/30 bg-gold-soft px-3 py-2 text-[13px]">
+          <span className="font-semibold text-gold">{POSITIONAL_SUBLABEL}.</span> {POSITIONAL_RISK_NOTE}
+        </p>
+      )}
+      {active.isSuccess && ofKind.length > 0 && <TradeTypeFilter value={type} onChange={setType} className="mb-4" />}
+      {active.isSuccess && all.length > 0 && ofKind.length === 0 && (
+        <EmptyState
+          icon={<Activity className="size-5" aria-hidden />}
+          title={kind === 'POSITIONAL' ? 'No positional trades right now' : 'No regular trades right now'}
+        >
+          {kind === 'POSITIONAL'
+            ? 'Positional trades appear here when they are published.'
+            : 'The live trades now are positional. See the Positional tab.'}
+        </EmptyState>
+      )}
+      {active.isSuccess && ofKind.length > 0 && trades.length === 0 && type && (
         <EmptyState
           icon={<Activity className="size-5" aria-hidden />}
           title={`No live ${TRADE_TYPE_LABELS[type]} trades`}

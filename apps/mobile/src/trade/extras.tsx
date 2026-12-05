@@ -10,6 +10,9 @@ import {
   stopHistory,
   TRADE_TYPE_LABELS,
   type TradeType,
+  TRADE_CATEGORY_LABELS,
+  tradeDisclaimer,
+  type TradeCategory,
 } from '@signaldesk/domain';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -39,6 +42,84 @@ export function TradeTypeBadge({ type }: { type: TradeType | null | undefined })
       <T v="caption" style={{ color, fontWeight: '700', letterSpacing: 0.5 }} numberOfLines={1}>
         {type}
       </T>
+    </View>
+  );
+}
+
+/**
+ * A positional trade ("Big Moves"), in gold: a separate kind of opportunity with wider levels and longer holds.
+ * It is not a grade and says nothing about how likely the trade is to work.
+ */
+export function PositionalBadge({ category }: { category: TradeCategory | null | undefined }) {
+  const c = useColors();
+  if (category !== 'POSITIONAL') return null;
+  return (
+    <View
+      testID="positional-badge"
+      accessibilityLabel="Positional trade"
+      style={[styles.type, { borderColor: c.gold, backgroundColor: c.goldSoft }]}
+    >
+      <T v="caption" style={{ color: c.gold, fontWeight: '700', letterSpacing: 0.5 }} numberOfLines={1}>
+        {TRADE_CATEGORY_LABELS.POSITIONAL.toUpperCase()}
+      </T>
+    </View>
+  );
+}
+
+/** A trial trade, seen by administrators only. Deliberately plain: a dashed outline and one word. */
+export function TrialBadge({ trial }: { trial: boolean | null | undefined }) {
+  const c = useColors();
+  if (!trial) return null;
+  return (
+    <View
+      testID="trial-badge"
+      accessibilityLabel="Trial trade, seen by administrators only"
+      style={[styles.type, { borderColor: c.lineStrong, borderStyle: 'dashed' }]}
+    >
+      <T v="caption" c="muted" style={{ fontWeight: '700', letterSpacing: 0.8 }} numberOfLines={1}>
+        TRIAL
+      </T>
+    </View>
+  );
+}
+
+/**
+ * The trade disclaimer, folded away: one line until someone taps it. It never opens by itself and never pops up.
+ * The words and their version come from the shared package, so the phone and the web always say the same.
+ */
+export function TradeDisclaimer({ category }: { category: TradeCategory | null | undefined }) {
+  const c = useColors();
+  const [open, setOpen] = useState(false);
+  const d = tradeDisclaimer(category);
+  return (
+    <View style={[styles.disclaimer, { borderColor: c.line }]}>
+      <Pressable
+        testID="trade-disclaimer"
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={d.title}
+        onPress={() => setOpen((v) => !v)}
+        style={({ pressed }) => [styles.disclaimerHead, pressed && { opacity: 0.7 }]}
+        hitSlop={4}
+      >
+        <Ionicons name="information-circle-outline" size={16} color={c.muted} />
+        <T v="small" c="muted" style={{ flex: 1 }}>
+          {d.title}
+        </T>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={c.muted} />
+      </Pressable>
+      {open && (
+        <View style={[styles.disclaimerBody, { borderTopColor: c.line }]}>
+          {d.paragraphs.map((paragraph) => (
+            <T key={paragraph.slice(0, 32)} v="small" c="muted" style={{ lineHeight: 20 }}>
+              {paragraph}
+            </T>
+          ))}
+          <T v="caption" c="subtle">
+            Version {d.version}
+          </T>
+        </View>
+      )}
     </View>
   );
 }
@@ -178,6 +259,20 @@ export function StopPanel({
 }
 
 const styles = StyleSheet.create({
+  disclaimer: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md },
+  disclaimerHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    minHeight: 44,
+    paddingHorizontal: space.md,
+  },
+  disclaimerBody: {
+    gap: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: space.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   type: {
     borderWidth: 1,
     borderRadius: radius.sm,

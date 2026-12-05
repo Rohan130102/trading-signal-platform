@@ -9,12 +9,17 @@ export const CH_PUSH = 'push_ready';
 /** Something subscribers see changed without a new event: open apps reload their lists. */
 export const CH_REFRESH = 'screen_refresh';
 
+/** A refresh reason with this prefix reaches administrators' screens only, for example about a trial trade. */
+export const ADMIN_ONLY_REFRESH = 'ADMIN_ONLY:';
+
 /** Sent when the surrounding transaction commits, to every API instance. */
 export async function notifyRefresh(
   tx: { $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<number> },
   reason: string,
+  options: { adminOnly?: boolean } = {},
 ): Promise<void> {
-  await tx.$executeRaw`SELECT pg_notify('screen_refresh', ${reason})`;
+  const payload = options.adminOnly ? `${ADMIN_ONLY_REFRESH}${reason}` : reason;
+  await tx.$executeRaw`SELECT pg_notify('screen_refresh', ${payload})`;
 }
 
 type Handler = (payload: string) => void;

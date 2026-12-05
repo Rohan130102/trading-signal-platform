@@ -160,6 +160,7 @@ export class NotificationsService {
       pushUpdates: row?.pushUpdates ?? true,
       pushClosures: row?.pushClosures ?? true,
       pushAnnouncements: row?.pushAnnouncements ?? true,
+      pushPositional: row?.pushPositional ?? true,
       hidePreview: row?.hidePreview ?? false,
     };
   }
@@ -171,6 +172,8 @@ export class NotificationsService {
       pushUpdates: boolean;
       pushClosures: boolean;
       pushAnnouncements: boolean;
+      /** Left out by older apps: the stored choice stays as it was. */
+      pushPositional?: boolean;
       hidePreview: boolean;
     },
   ) {

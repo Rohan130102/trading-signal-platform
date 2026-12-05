@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { FeedEvent, PublicOutcome, TradeSummary } from './dto.js';
 import { DIRECTIONS, type Direction } from './signal.js';
 import { LIVE_STATUSES, TERMINAL_STATUSES, type EventCategory, type EventType, type TradeStatus } from './status.js';
-import { parseTradeType, TRADE_TYPES, type TradeType } from './trade-type.js';
+import { parseTradeType, TRADE_CATEGORIES, TRADE_TYPES, type TradeType } from './trade-type.js';
 
 /**
  * The subscriber's Signals list groups every update under its trade, newest activity first. Filters
@@ -98,6 +98,8 @@ export const signalsQuerySchema = z.object({
   direction: z.enum(DIRECTIONS).optional(),
   status: z.enum(STATUS_GROUPS).default('ALL'),
   tradeType: z.enum(TRADE_TYPES).optional(),
+  /** Regular or positional only. Left out: both. */
+  category: z.enum(TRADE_CATEGORIES).optional(),
   /** Keyset cursor: the activity position of the last card on the previous page. */
   before: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),

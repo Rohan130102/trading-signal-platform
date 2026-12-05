@@ -17,6 +17,8 @@ import {
   type TradeStatus,
   type TradeSummary,
   type TradeType,
+  type PublishMode,
+  type TradeCategory,
 } from '@signaldesk/domain';
 import { notFound } from '../common/http.js';
 import { Prisma, PrismaService, str } from '../db/prisma.service.js';
@@ -37,6 +39,9 @@ export interface HistoryFilter {
   symbols?: string[];
   direction?: Direction;
   tradeType?: TradeType;
+  category?: TradeCategory;
+  /** Administrators only. Subscriber queries never see a trial, whatever is asked (see AudienceService). */
+  mode?: 'ANY' | PublishMode;
   status?: TradeStatus;
   group?: StatusGroup;
   visibility?: 'ALL' | 'SHOWN' | 'HIDDEN';
@@ -104,7 +109,7 @@ export class TradesQueries {
 
   async activeTrades(): Promise<TradeSummary[]> {
     const rows = await this.prisma.trade.findMany({
-      where: { status: { in: [...LIVE_STATUSES] as TradeStatus[] }, removal: { is: null } },
+      where: { status: { in: [...LIVE_STATUSES] as TradeStatus[] }, removal: { is: null }, publishMode: 'LIVE' },
       orderBy: { publishedAt: 'desc' },
       include: WITH_LAST,
     });
@@ -135,6 +140,8 @@ export class TradesQueries {
       ...(symbols.length > 0 ? { instrument: { symbol: { in: symbols } } } : {}),
       ...(filter.direction ? { direction: filter.direction } : {}),
       ...(filter.tradeType ? { tradeType: filter.tradeType } : {}),
+      ...(filter.category ? { category: filter.category } : {}),
+      ...(filter.mode && filter.mode !== 'ANY' ? { publishMode: filter.mode } : {}),
       ...(filter.visibility === 'HIDDEN' ? { id: { in: hiddenIds ?? [] } } : {}),
       ...(filter.visibility === 'SHOWN' && (hiddenIds?.length ?? 0) > 0 ? { id: { notIn: hiddenIds } } : {}),
       ...(filter.archived === 'ARCHIVED'

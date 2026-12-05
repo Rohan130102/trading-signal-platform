@@ -134,6 +134,17 @@ html {
   scrollbar-gutter: stable;
 }
 
+/* A sticky action bar at the bottom of a page (the composer's Review and publish) must never cover the field that has
+   keyboard focus: scrolling to a focused field leaves room for the bar. Mobile adds the tab bar beneath it. */
+html:has([data-sticky-actions]) {
+  scroll-padding-bottom: calc(7.5rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 64rem) {
+  html:has([data-sticky-actions]) {
+    scroll-padding-bottom: 5rem;
+  }
+}
+
 body {
   background: var(--bg);
   font-family: var(--font-sans);

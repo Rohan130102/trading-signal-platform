@@ -24,9 +24,9 @@ import { useColors } from '@/theme';
 import type { Palette } from '@/theme/tokens';
 import { radius, space } from '@/theme/tokens';
 import { Badge, T, type TextVariant, type Tone } from '@/ui';
-import { InstructionNote, TradeTypeBadge } from './extras';
+import { InstructionNote, PositionalBadge, TradeTypeBadge, TrialBadge } from './extras';
 
-export { InstructionNote, StopPanel, TradeTypeBadge } from './extras';
+export { InstructionNote, PositionalBadge, StopPanel, TradeDisclaimer, TradeTypeBadge, TrialBadge } from './extras';
 
 export function DirectionBadge({ direction, large }: { direction: Direction; large?: boolean }) {
   const c = useColors();
@@ -371,6 +371,7 @@ export function FeedCard({ event, fresh, adminLink }: { event: FeedEvent; fresh?
             Priority
           </Badge>
         )}
+        <TrialBadge trial={p.trial} />
         <View style={styles.spacer} />
         <Time iso={event.createdAt} />
       </View>
@@ -389,6 +390,7 @@ export function FeedCard({ event, fresh, adminLink }: { event: FeedEvent; fresh?
             {p.symbol}
           </T>
           {isNew && <TradeTypeBadge type={p.tradeType} />}
+          {isNew && <PositionalBadge category={p.tradeCategory} />}
           {!isNew && event.tradeStatus && <StatusBadge status={event.tradeStatus} />}
           {isNew && event.tradeStatus && event.tradeStatus !== 'PUBLISHED' && (
             <StatusBadge status={event.tradeStatus} />
@@ -470,6 +472,8 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
           {trade.symbol}
         </T>
         <TradeTypeBadge type={trade.tradeType} />
+        <PositionalBadge category={trade.category} />
+        <TrialBadge trial={trade.publishMode === 'TRIAL'} />
         {trade.stopLoss === null && trade.status === 'PUBLISHED' ? (
           <Badge tone="update">Awaiting activation</Badge>
         ) : (

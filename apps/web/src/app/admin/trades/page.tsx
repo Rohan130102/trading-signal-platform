@@ -11,15 +11,20 @@ import {
   TRADE_TYPE_LABELS,
   TRADE_TYPES,
   type TradeType,
+  type PublishMode,
+  TRADE_CATEGORIES,
+  TRADE_CATEGORY_LABELS,
+  type TradeCategory,
 } from '@signaldesk/domain';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, Archive, Plus, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import Link from 'next/link';
 import { useState } from 'react';
+import { ActivateButton } from '@/components/admin/quick-activate';
 import { canRemove, RemoveTradesDialog, useRestoreTrades } from '@/components/admin/remove-trades';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
-import { TradeTypeBadge } from '@/components/trade-extras';
+import { PositionalBadge, TradeTypeBadge, TrialBadge } from '@/components/trade-extras';
 import {
   Badge,
   Button,
@@ -50,6 +55,8 @@ export default function AdminTradesPage() {
   const [status, setStatus] = useState<TradeStatus | 'LIVE' | ''>('LIVE');
   const [symbol, setSymbol] = useState('');
   const [tradeType, setTradeType] = useState<TradeType | ''>('');
+  const [category, setCategory] = useState<TradeCategory | ''>('');
+  const [mode, setMode] = useState<PublishMode | 'ANY'>('ANY');
   const [page, setPage] = useState(1);
   const [archived, setArchived] = useState<'ANY' | 'ARCHIVED' | 'NOT_ARCHIVED'>('ANY');
   const [removed, setRemoved] = useState<'ANY' | 'REMOVED' | 'NOT_REMOVED'>('ANY');
@@ -62,14 +69,14 @@ export default function AdminTradesPage() {
     queryFn: () => api.get<{ instruments: { id: string; symbol: string }[] }>('/admin/instruments'),
   });
   const trades = useQuery({
-    queryKey: ['admin', 'trades', q, status, symbol, tradeType, page, archived, removed],
+    queryKey: ['admin', 'trades', q, status, symbol, tradeType, category, mode, page, archived, removed],
     queryFn: () =>
       api.get<Result>(
-        `/admin/trades${queryString({ q, symbol, tradeType, page, pageSize: 25, archived, removed, live: status === 'LIVE' ? 'true' : undefined, status: status === 'LIVE' ? undefined : status })}`,
+        `/admin/trades${queryString({ q, symbol, tradeType, category, mode, page, pageSize: 25, archived, removed, live: status === 'LIVE' ? 'true' : undefined, status: status === 'LIVE' ? undefined : status })}`,
       ),
     placeholderData: keepPreviousData,
   });
-  const filtered = Boolean(q || symbol || tradeType || status !== '');
+  const filtered = Boolean(q || symbol || tradeType || category || mode !== 'ANY' || status !== '');
   const done = (message: string) => {
     toast.success(message);
     setSelected(new Set());
@@ -121,8 +128,8 @@ export default function AdminTradesPage() {
           </Link>
         }
       />
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr]">
-        <Field label="Search" className="col-span-2 sm:col-span-1">
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-[2fr_repeat(7,minmax(0,1fr))]">
+        <Field label="Search" className="col-span-2 sm:col-span-4 xl:col-span-1">
           {(c) => (
             <div className="relative">
               <Search
@@ -159,6 +166,42 @@ export default function AdminTradesPage() {
                   {TRADE_TYPE_LABELS[t]}
                 </option>
               ))}
+            </Select>
+          )}
+        </Field>
+        <Field label="Kind">
+          {(c) => (
+            <Select
+              {...c}
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value as TradeCategory | '');
+                setPage(1);
+              }}
+            >
+              <option value="">Regular and positional</option>
+              {TRADE_CATEGORIES.map((k) => (
+                <option key={k} value={k}>
+                  {TRADE_CATEGORY_LABELS[k]}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <Field label="Mode">
+          {(c) => (
+            <Select
+              {...c}
+              value={mode}
+              onChange={(e) => {
+                setMode(e.target.value as PublishMode | 'ANY');
+                setPage(1);
+                setSelected(new Set());
+              }}
+            >
+              <option value="ANY">Live and trial</option>
+              <option value="LIVE">Live only</option>
+              <option value="TRIAL">Trials only</option>
             </Select>
           )}
         </Field>
@@ -357,11 +400,16 @@ export default function AdminTradesPage() {
                       <span className="flex items-center gap-1.5">
                         <DirectionBadge direction={t.direction} />
                         <TradeTypeBadge type={t.tradeType} />
+                        <PositionalBadge category={t.category} />
+                        <TrialBadge trial={t.publishMode === 'TRIAL'} />
                       </span>
                     </td>
                     <td className="px-4 py-2.5">
                       <StatusBadge status={t.status} /> {t.archivedAt && <Badge>Archived</Badge>}{' '}
                       {t.removedAt && <Badge tone="stop">Removed from screens</Badge>}
+                      {t.status === 'PUBLISHED' && !t.archivedAt && !t.removedAt && (
+                        <ActivateButton trade={t} className="mt-1.5 flex" />
+                      )}
                     </td>
                     <td className="num px-4 py-2.5">
                       {t.entryType === 'RANGE'

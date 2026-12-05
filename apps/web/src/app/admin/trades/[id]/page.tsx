@@ -28,8 +28,9 @@ import { canRemove, RemoveTradesDialog, useRestoreTrades } from '@/components/ad
 import { StopLossSheet, type StopSheetMode } from '@/components/admin/stop-loss-sheet';
 import { ActionDialog, type ActionKind } from '@/components/admin/trade-actions';
 import { AdminScreenshots } from '@/components/admin/trade-screenshots';
+import { TrialPanel } from '@/components/admin/trial-panel';
 import { DirectionBadge, Levels, StatusBadge, Timeline } from '@/components/trade';
-import { TradeTypeBadge } from '@/components/trade-extras';
+import { PositionalBadge, TradeTypeBadge, TrialBadge } from '@/components/trade-extras';
 import { Badge, Button, Card, CardHeader, ErrorState, Kbd, Loading, Stat } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime, money, percent, signedPoints } from '@/lib/format';
@@ -145,6 +146,8 @@ export default function AdminTradePage() {
           <DirectionBadge direction={t.direction} large />
           <h1 className="text-[22px] font-semibold tracking-tight">{t.symbol}</h1>
           <TradeTypeBadge type={t.tradeType} />
+          <PositionalBadge category={t.category} />
+          <TrialBadge trial={t.publishMode === 'TRIAL'} />
           <StatusBadge status={t.status} />
           {t.priority === 'PRIORITY' && <Badge tone="update">Priority</Badge>}
         </div>
@@ -152,6 +155,7 @@ export default function AdminTradePage() {
           <span className="num">{t.ref}</span> · Published {formatDateTime(t.publishedAt)} · Version {t.version}
         </p>
       </header>
+      {t.publishMode === 'TRIAL' && <TrialPanel trade={t} />}
       {t.removal && (
         <div
           role="status"
@@ -330,7 +334,7 @@ export default function AdminTradePage() {
                 ))}
               </div>
             )}
-            {master && canRemove({ ...t, removedAt: t.removal?.removedAt ?? null }) && (
+            {master && t.publishMode === 'LIVE' && canRemove({ ...t, removedAt: t.removal?.removedAt ?? null }) && (
               <div className="border-t border-line p-3">
                 <Button variant="danger" className="w-full justify-start" onClick={() => setRemoving(true)}>
                   <EyeOff className="size-4" aria-hidden /> Remove from subscriber screens

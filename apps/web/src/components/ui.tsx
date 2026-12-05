@@ -16,6 +16,7 @@ import {
 } from 'react';
 import { ApiError } from '@/lib/api';
 import { buttonClass, type ButtonVariant } from './styles';
+import { brandAsset } from '@/lib/brand';
 
 export { buttonClass };
 
@@ -473,18 +474,18 @@ export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="hidden rounded border border-current/30 px-1 font-mono text-[11px] md:inline">{children}</kbd>;
 }
 
+/** The SignalEx mark, as on the app icon. Decorative: the name always appears beside it or in the page title. */
 export function Logo({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden fill="none">
-      <rect x="1" y="1" width="22" height="22" rx="6" fill="currentColor" />
-      <path
-        d="M6 15.5 10.2 11l3 3L18 8.5"
-        stroke="var(--bg)"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <img
+      src={brandAsset('/icon-192.png')}
+      alt=""
+      aria-hidden
+      width={192}
+      height={192}
+      decoding="async"
+      className={clsx('shrink-0 rounded-[22%] object-cover', className)}
+    />
   );
 }
 

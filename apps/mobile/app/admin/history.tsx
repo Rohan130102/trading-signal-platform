@@ -7,7 +7,7 @@ import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, View } from 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { api, queryString } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
-import { DirectionBadge, TradeTypeBadge } from '@/trade';
+import { DirectionBadge, PositionalBadge, TradeTypeBadge, TrialBadge } from '@/trade';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
 import {
@@ -254,6 +254,8 @@ export default function ManageHistory() {
                   <DirectionBadge direction={item.direction} />
                   <T v="strong">{item.symbol}</T>
                   <TradeTypeBadge type={item.tradeType} />
+                  <PositionalBadge category={item.category} />
+                  <TrialBadge trial={item.publishMode === 'TRIAL'} />
                   <T v="small" c="muted">
                     {STATUS_LABELS[item.status]}
                   </T>

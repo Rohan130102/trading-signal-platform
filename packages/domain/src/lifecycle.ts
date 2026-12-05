@@ -29,7 +29,7 @@ import {
   type TradeStatus,
 } from './status.js';
 import type { TemplateContext, TemplateKind } from './templates.js';
-import { currencySymbol, TRADE_TYPE_LABELS, type TradeType } from './trade-type.js';
+import { currencySymbol, TRADE_TYPE_LABELS, type TradeCategory, type TradeType } from './trade-type.js';
 
 export class DomainError extends Error {
   constructor(
@@ -117,6 +117,10 @@ export interface EventPayload {
   entryHigh?: DecimalString;
   priority?: Priority;
   tradeType?: TradeType | null;
+  /** Present on events of positional trades, so an alert can be labelled without another lookup. */
+  tradeCategory?: TradeCategory;
+  /** Present on events of trial trades, which only administrators ever see. */
+  trial?: true;
   // STOP_MOVED
   previousStop?: DecimalString;
   newStop?: DecimalString;

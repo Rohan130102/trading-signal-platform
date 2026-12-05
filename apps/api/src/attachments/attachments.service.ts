@@ -10,7 +10,7 @@ import { AppError, notFound } from '../common/http.js';
 import { log } from '../common/log.js';
 import { env } from '../config/env.js';
 import { notifyRefresh } from '../db/listener.service.js';
-import { Prisma, PrismaService } from '../db/prisma.service.js';
+import { Prisma, PrismaService, type Tx } from '../db/prisma.service.js';
 import { AudienceService } from '../feed/audience.service.js';
 import { processImage } from './image.js';
 
@@ -153,7 +153,7 @@ export class AttachmentsService {
           },
           tx,
         );
-        await notifyRefresh(tx, attachmentsRefreshReason(tradeId));
+        await this.refreshScreens(tx, tradeId);
         return created;
       });
       log('info', 'attachment_added', { tradeId, attachmentId, bytes: row.bytes });
@@ -201,7 +201,7 @@ export class AttachmentsService {
         },
         tx,
       );
-      await notifyRefresh(tx, attachmentsRefreshReason(tradeId));
+      await this.refreshScreens(tx, tradeId);
       return toView(row);
     });
   }
@@ -233,7 +233,7 @@ export class AttachmentsService {
         },
         tx,
       );
-      await notifyRefresh(tx, attachmentsRefreshReason(tradeId));
+      await this.refreshScreens(tx, tradeId);
     });
   }
 
@@ -261,6 +261,12 @@ export class AttachmentsService {
     const bytes = row ? (size === 'thumb' ? row.thumb : row.image) : null;
     if (!row || !bytes) throw notFound('Screenshot not found');
     return { data: Buffer.from(bytes), mimeType: size === 'thumb' ? 'image/jpeg' : row.mimeType };
+  }
+
+  /** Open screens reload the trade's screenshots. About a trial trade, only administrators' screens are told. */
+  private async refreshScreens(tx: Tx, tradeId: string): Promise<void> {
+    const trade = await tx.trade.findUnique({ where: { id: tradeId }, select: { publishMode: true } });
+    await notifyRefresh(tx, attachmentsRefreshReason(tradeId), { adminOnly: trade?.publishMode !== 'LIVE' });
   }
 
   private caption(raw: string | null): string | null {

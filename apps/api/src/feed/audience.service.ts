@@ -17,12 +17,16 @@ export interface AlertScope {
   tradePublishedAt: string | null;
   hasTrade: boolean;
   removed: boolean;
+  /** About a trial trade: administrators only. */
+  trial: boolean;
 }
 
 /**
  * Who sees what on the subscriber screens. One rule, applied by every list, detail, count, badge, live update and
  * push notification:
  *
+ * 0. Trial trades never reach a subscriber: not in a list, detail, count, badge, image, live update or push
+ *    notification. They exist for administrators to test with, and every rule below starts from live trades.
  * 1. Trades the Master Admin removed from subscriber screens are left out, with all their alerts.
  * 2. With the MEMBERSHIP history scope (the default), a subscriber sees what was published while they were entitled:
  *    their subscription and trial periods, each from its start until it ended or was replaced. A trade published
@@ -84,6 +88,7 @@ export class AudienceService {
   tradeWhere(periods: Periods): Prisma.TradeWhereInput {
     return {
       AND: [
+        { publishMode: 'LIVE' },
         { removal: { is: null } },
         ...(periods ? [{ OR: AudienceService.ranges('publishedAt', periods) as Prisma.TradeWhereInput[] }] : []),
       ],
@@ -97,7 +102,7 @@ export class AudienceService {
   eventWhere(periods: Periods): Prisma.SignalEventWhereInput {
     return {
       AND: [
-        { OR: [{ tradeId: null }, { trade: { removal: { is: null } } }] },
+        { OR: [{ tradeId: null }, { trade: { publishMode: 'LIVE', removal: { is: null } } }] },
         ...(periods
           ? [
               { OR: AudienceService.ranges('createdAt', periods) as Prisma.SignalEventWhereInput[] },
@@ -124,8 +129,12 @@ export class AudienceService {
     };
   }
 
-  /** The same rule as `eventWhere`, for one alert the live-update stream is about to send. */
-  static alertVisible(alert: AlertScope, periods: Periods): boolean {
+  /**
+   * The same rule as `eventWhere`, for one alert the live-update stream is about to send. Administrators also get
+   * the alerts of trial trades, so every administrator's screen stays in step while testing.
+   */
+  static alertVisible(alert: AlertScope, periods: Periods, admin = false): boolean {
+    if (alert.trial) return admin;
     if (alert.removed) return false;
     if (periods === null) return true;
     if (!withinPeriods(alert.createdAt, periods)) return false;
@@ -160,6 +169,7 @@ export class AudienceService {
         LEFT JOIN trades tt ON tt.id = e.trade_id
         WHERE e.broadcast AND e.seq > u.last_read_seq
           AND tr.trade_id IS NULL
+          AND (tt.id IS NULL OR tt.publish_mode = 'LIVE')
           AND (
             u.id = ANY(${unrestricted}::uuid[])
             OR (

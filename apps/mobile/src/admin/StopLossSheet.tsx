@@ -16,7 +16,7 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ApiError, api } from '@/lib/api';
 import { newKey } from '@/lib/ids';
-import { DirectionBadge, TradeTypeBadge } from '@/trade';
+import { DirectionBadge, PositionalBadge, TradeTypeBadge, TrialBadge } from '@/trade';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
 import { Button, Chip, Field, FormError, Notice, PriceField, Segmented, Sheet, T, ToggleRow, useToast } from '@/ui';
@@ -159,6 +159,8 @@ export function StopLossSheet({
           <DirectionBadge direction={trade.direction} />
           <T v="strong">{trade.symbol}</T>
           <TradeTypeBadge type={trade.tradeType} />
+          <PositionalBadge category={trade.category} />
+          <TrialBadge trial={trade.publishMode === 'TRIAL'} />
           <View style={{ flex: 1 }} />
           <T v="caption" c="subtle" num>
             {trade.ref}
