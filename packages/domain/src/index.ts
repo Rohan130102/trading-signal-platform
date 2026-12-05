@@ -6,6 +6,7 @@ export * from './contracts.js';
 export * from './copy.js';
 export * from './decimal.js';
 export * from './devices.js';
+export * from './disclaimer.js';
 export * from './display.js';
 export * from './dto.js';
 export * from './feedback.js';

@@ -15,7 +15,7 @@ import type {
 import type { EnquiryChannel, EnquiryOutcome, EnquiryStatus } from './support.js';
 import type { TemplateTone } from './templates.js';
 import type { LatestInstruction } from './stop-loss.js';
-import type { TradeType } from './trade-type.js';
+import type { PublishMode, TradeCategory, TradeType } from './trade-type.js';
 
 /** Response shapes. The API constructs these explicitly; nothing else crosses the boundary. */
 
@@ -76,6 +76,10 @@ export interface TradeSummary {
   updatesCount: number;
   /** Scalping, intraday or swing. Null for trades published before types existed: nothing is shown. */
   tradeType: TradeType | null;
+  /** Regular or positional. Trades from before categories existed are regular. */
+  category: TradeCategory;
+  /** TRIAL only ever reaches administrators. Subscriber responses never contain a trial trade. */
+  publishMode: PublishMode;
   /** When the stop-loss last changed after publication, or null if it never has. */
   stopUpdatedAt: string | null;
   /** The newest instruction in words (trailing or urgent), shown on the card until a newer one replaces it. */
@@ -253,6 +257,7 @@ export interface PublicTradeRecord {
   direction: Direction | null;
   /** Null for trades from before types existed. */
   tradeType: TradeType | null;
+  category: TradeCategory;
   status: TradeStatus;
   publishedAt: string | null;
   /** When the trade finished: its close, or the last exit. */
@@ -326,6 +331,7 @@ export interface NotificationPreferences {
   pushUpdates: boolean;
   pushClosures: boolean;
   pushAnnouncements: boolean;
+  pushPositional: boolean;
   hidePreview: boolean;
 }
 

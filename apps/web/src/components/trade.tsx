@@ -28,7 +28,7 @@ import {
 import Link from 'next/link';
 import { type ReactNode, useSyncExternalStore } from 'react';
 import { formatClock, formatDateTime, formatFull, formatRelative, percent, signedPoints } from '@/lib/format';
-import { InstructionNote, TradeTypeBadge } from './trade-extras';
+import { InstructionNote, PositionalBadge, TradeTypeBadge, TrialBadge } from './trade-extras';
 import { Badge } from './ui';
 
 export function DirectionBadge({ direction, large }: { direction: Direction; large?: boolean }) {
@@ -333,6 +333,7 @@ export function FeedCard({ event, fresh }: { event: FeedEvent; fresh?: boolean }
           <Siren className="size-3" aria-hidden /> Priority
         </Badge>
       )}
+      <TrialBadge trial={p.trial} />
       <span className="ml-auto">
         <Time iso={event.createdAt} />
       </span>
@@ -356,6 +357,7 @@ export function FeedCard({ event, fresh }: { event: FeedEvent; fresh?: boolean }
           {direction && <DirectionBadge direction={direction} large={isNew} />}
           <span className={clsx('font-semibold', isNew ? 'text-[17px]' : 'text-[15px]')}>{p.symbol}</span>
           {isNew && <TradeTypeBadge type={p.tradeType} />}
+          {isNew && <PositionalBadge category={p.tradeCategory} />}
           {!isNew && event.tradeStatus && <StatusBadge status={event.tradeStatus} />}
           {isNew && event.tradeStatus && event.tradeStatus !== 'PUBLISHED' && (
             <StatusBadge status={event.tradeStatus} />
@@ -430,6 +432,8 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
         <DirectionBadge direction={trade.direction} large />
         <span className="text-[17px] font-semibold">{trade.symbol}</span>
         <TradeTypeBadge type={trade.tradeType} />
+        <PositionalBadge category={trade.category} />
+        <TrialBadge trial={trade.publishMode === 'TRIAL'} />
         {trade.stopLoss === null && trade.status === 'PUBLISHED' ? (
           <Badge tone="update">Awaiting activation</Badge>
         ) : (

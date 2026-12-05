@@ -1,6 +1,13 @@
 'use client';
 
-import { type FinishedTrade, formatPrice, type PerformanceReport, toDec } from '@signaldesk/domain';
+import {
+  type FinishedTrade,
+  formatPrice,
+  type PerformanceReport,
+  POSITIONAL_SUBLABEL,
+  toDec,
+  type TradeCategory,
+} from '@signaldesk/domain';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { clsx } from 'clsx';
 import { BarChart3 } from 'lucide-react';
@@ -18,6 +25,7 @@ import {
   Input,
   Loading,
   PageHeader,
+  Segmented,
   Select,
   Stat,
 } from '@/components/ui';
@@ -48,6 +56,7 @@ function ResultCell({ trade }: { trade: FinishedTrade }) {
  * single calculation; points are only ever shown for one instrument at a time.
  */
 export default function PerformancePage() {
+  const [category, setCategory] = useState<TradeCategory>('REGULAR');
   const [symbol, setSymbol] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -56,8 +65,8 @@ export default function PerformancePage() {
     queryFn: () => api.get<{ instruments: { id: string; symbol: string }[] }>('/admin/instruments'),
   });
   const report = useQuery({
-    queryKey: ['admin', 'performance', symbol, from, to],
-    queryFn: () => api.get<PerformanceReport>(`/admin/performance${queryString({ symbol, from, to })}`),
+    queryKey: ['admin', 'performance', category, symbol, from, to],
+    queryFn: () => api.get<PerformanceReport>(`/admin/performance${queryString({ category, symbol, from, to })}`),
     placeholderData: keepPreviousData,
   });
   const r = report.data;
@@ -65,7 +74,26 @@ export default function PerformancePage() {
 
   return (
     <>
-      <PageHeader title="Performance" />
+      <PageHeader
+        title="Performance"
+        description={
+          category === 'POSITIONAL'
+            ? `Positional trades (${POSITIONAL_SUBLABEL}) only, measured on their own. Trials are never counted.`
+            : 'Regular trades. Positional trades are measured on their own; trials are never counted.'
+        }
+        action={
+          <Segmented<TradeCategory>
+            label="Trades measured"
+            value={category}
+            onChange={setCategory}
+            className="w-60"
+            options={[
+              { value: 'REGULAR', label: 'Regular' },
+              { value: 'POSITIONAL', label: 'Positional' },
+            ]}
+          />
+        }
+      />
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
         <Field label="Instrument" className="col-span-2 sm:col-span-1">
           {(c) => (

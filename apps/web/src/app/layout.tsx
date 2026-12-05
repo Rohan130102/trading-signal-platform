@@ -3,6 +3,7 @@ import { GeistSans } from 'geist/font/sans';
 import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
+import { brandAsset } from '@/lib/brand';
 import { THEME_SCRIPT } from '@/lib/theme';
 import { Providers } from '@/components/providers';
 import './globals.css';
@@ -14,9 +15,9 @@ export const metadata: Metadata = {
   title: { default: 'SignalEx', template: '%s · SignalEx' },
   description:
     'Structured trading signals and every update to them. This service communicates signals only and does not place trades.',
-  manifest: '/manifest.webmanifest',
+  manifest: brandAsset('/manifest.webmanifest'),
   appleWebApp: { capable: true, title: 'SignalEx', statusBarStyle: 'black-translucent' },
-  icons: { apple: '/apple-touch-icon.png' },
+  icons: { apple: brandAsset('/apple-touch-icon.png') },
   robots: { index: false, follow: false },
 };
 

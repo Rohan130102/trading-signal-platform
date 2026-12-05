@@ -24,6 +24,8 @@ import {
   TRADE_TYPES,
   type TradeType,
   validateSignalLevels,
+  followEntryCorrection,
+  targetOffset,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useMemo, useState } from 'react';
@@ -89,10 +91,12 @@ interface Props {
   kind: ActionKind;
   targetIndex?: number;
   onClose: () => void;
+  /** Opened from a list: optional details are folded away, so activating is one confirmation. */
+  quick?: boolean;
 }
 
 /** A single dialog for every action, so each is two taps from the trade and always shows its effect. */
-export function ActionDialog({ trade, kind, targetIndex, onClose }: Props) {
+export function ActionDialog({ trade, kind, targetIndex, onClose, quick }: Props) {
   const client = useQueryClient();
   // One key for this dialog: pressing twice, or retrying after a timeout, applies the action once.
   const [idempotencyKey] = useState(() => crypto.randomUUID());
@@ -112,7 +116,11 @@ export function ActionDialog({ trade, kind, targetIndex, onClose }: Props) {
       client.setQueryData(['admin', 'trade', trade.id], result.trade);
       void client.invalidateQueries({ queryKey: ['admin'] });
       toast.success(
-        INTERNAL.includes(kind) ? 'Recorded. Subscribers are not notified of this.' : 'Published to subscribers',
+        INTERNAL.includes(kind)
+          ? 'Recorded. Subscribers are not notified of this.'
+          : trade.publishMode === 'TRIAL'
+            ? 'Done. Trial: only administrators are notified.'
+            : 'Published to subscribers',
       );
       onClose();
     },
@@ -132,6 +140,7 @@ export function ActionDialog({ trade, kind, targetIndex, onClose }: Props) {
     pending: run.isPending,
     error: run.error,
     confirmWiden,
+    quick,
   };
   let form: ReactNode;
   switch (kind) {
@@ -202,6 +211,7 @@ interface FormProps {
   pending: boolean;
   error: unknown;
   confirmWiden: boolean;
+  quick?: boolean;
 }
 
 function Actions({
@@ -354,7 +364,7 @@ function UpcomingActivateForm({ trade, run, pending, error }: FormProps) {
   );
 }
 
-function ActivateForm({ trade, run, pending, error }: FormProps) {
+function ActivateForm({ trade, run, pending, error, quick }: FormProps) {
   const [entry, setEntry] = useState('');
   const [quantity, setQuantity] = useState('');
   const [comment, setComment] = useState('');
@@ -362,8 +372,8 @@ function ActivateForm({ trade, run, pending, error }: FormProps) {
     e.preventDefault();
     run({ actualEntry: optional(entry), quantity: optional(quantity), comment: optional(comment) });
   };
-  return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+  const details = (
+    <>
       <div className="grid grid-cols-2 gap-3">
         <PriceInput label="Your entry" value={entry} onChange={setEntry} hint="Optional." />
         <PriceInput
@@ -374,6 +384,29 @@ function ActivateForm({ trade, run, pending, error }: FormProps) {
         />
       </div>
       <CommentField value={comment} onChange={setComment} />
+    </>
+  );
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-4">
+      {quick ? (
+        <>
+          <p className="text-sm text-muted">
+            The trade becomes active as published: entry{' '}
+            <span className="num font-medium text-text">
+              {trade.entryType === 'RANGE'
+                ? `${formatPrice(trade, trade.entryLow)} – ${formatPrice(trade, trade.entryHigh)}`
+                : formatPrice(trade, trade.entryLow)}
+            </span>
+            . {trade.publishMode === 'TRIAL' ? 'Administrators are notified.' : 'Subscribers are notified.'}
+          </p>
+          <details className="group rounded-lg border border-line px-3 py-2 text-sm">
+            <summary className="cursor-pointer select-none text-muted">Add your entry, quantity or a comment</summary>
+            <div className="mt-3 flex flex-col gap-4">{details}</div>
+          </details>
+        </>
+      ) : (
+        details
+      )}
       <Actions pending={pending} error={error} label="Activate and notify" />
     </form>
   );
@@ -840,6 +873,24 @@ function CorrectForm({ trade, run, pending, error }: FormProps) {
   const [fees, setFees] = useState('');
   const [closeReason, setCloseReason] = useState<CloseReason | ''>('');
   const [tradeType, setTradeType] = useState<TradeType | ''>('');
+  // While a single-price trade waits for entry, its targets keep their distance from a corrected entry, as in the
+  // composer: entry 100 → 110 moves 130, 160 and 200 to 140, 170 and 210. The stop-loss is never moved for you.
+  const follows = trade.status === 'PUBLISHED' && trade.entryType === 'SINGLE' && trade.stopLoss !== null;
+  const [offsets, setOffsets] = useState(() => trade.targets.map((t) => targetOffset(trade.entryLow, t.price)));
+  const entryNow = (value: string) => (value.trim() === '' ? trade.entryLow : value);
+  const changeEntry = (value: string) => {
+    setLow(value);
+    if (follows) setTargetPrices((typed) => followEntryCorrection(trade, value, typed, offsets));
+  };
+  const changeTarget = (index: number, value: string) => {
+    setTargetPrices((prev) => ({ ...prev, [index]: value }));
+    if (!follows) return;
+    setOffsets((prev) =>
+      trade.targets.map((t, i) =>
+        t.index === index ? targetOffset(entryNow(low), value.trim() || t.price) : (prev[i] ?? null),
+      ),
+    );
+  };
   const selected = currentClosures.find((c) => c.id === closureId);
   const exitTouched = Boolean(exitPrice.trim() || exitedAt || fees.trim() || closeReason);
   // What each exit's result would become. Only exits this correction changes are listed.
@@ -858,7 +909,11 @@ function CorrectForm({ trade, run, pending, error }: FormProps) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const edits = Object.entries(targetPrices)
-      .filter(([, value]) => value.trim() !== '')
+      .filter(([index, value]) => {
+        const v = value.trim();
+        const now = trade.targets.find((t) => t.index === Number(index))?.price;
+        return v !== '' && !(now && isDecimalLiteral(v) && canon(v) === canon(now));
+      })
       .map(([index, value]) => ({ index: Number(index), price: value.trim() }));
     run({
       reason: reason.trim(),
@@ -908,8 +963,12 @@ function CorrectForm({ trade, run, pending, error }: FormProps) {
         <PriceInput
           label={trade.entryType === 'RANGE' ? 'Lower entry' : 'Entry'}
           value={low}
-          onChange={setLow}
-          hint={`Now ${formatPrice(trade, trade.entryLow)}`}
+          onChange={changeEntry}
+          hint={
+            follows
+              ? `Now ${formatPrice(trade, trade.entryLow)}. Targets keep their distance from it.`
+              : `Now ${formatPrice(trade, trade.entryLow)}`
+          }
         />
         {trade.entryType === 'RANGE' && (
           <PriceInput
@@ -927,7 +986,7 @@ function CorrectForm({ trade, run, pending, error }: FormProps) {
             key={target.index}
             label={`Target ${target.index}${target.status === 'HIT' ? ' (reached)' : ''}`}
             value={targetPrices[target.index] ?? ''}
-            onChange={(value) => setTargetPrices((prev) => ({ ...prev, [target.index]: value }))}
+            onChange={(value) => changeTarget(target.index, value)}
             hint={`Now ${formatPrice(trade, target.price)}`}
           />
         ))}

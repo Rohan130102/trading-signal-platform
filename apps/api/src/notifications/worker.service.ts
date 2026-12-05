@@ -222,6 +222,8 @@ export class WorkerService implements OnModuleDestroy {
   /**
    * One row per eligible device. The unique key makes a repeat of this step harmless. An alert about a trade goes
    * only to members who may see that trade (the audience rule), so nobody is told about an update without its signal.
+   * An alert about a trial trade goes to administrators' devices only, never to a member, and its title starts with
+   * "TRIAL". A positional trade's alerts also follow the member's positional setting.
    */
   private async expandEvent(eventId: string): Promise<void> {
     const event = await this.prisma.signalEvent.findUniqueOrThrow({
@@ -229,13 +231,18 @@ export class WorkerService implements OnModuleDestroy {
       select: {
         type: true,
         tradeId: true,
-        trade: { select: { publishedAt: true, removal: { select: { tradeId: true } } } },
+        trade: {
+          select: { publishedAt: true, publishMode: true, category: true, removal: { select: { tradeId: true } } },
+        },
       },
     });
     if (!this.transport.available) return;
     if (event.trade?.removal) return;
     let followers = Prisma.sql`true`;
-    if (event.tradeId) {
+    const trial = event.trade !== null && event.trade.publishMode !== 'LIVE';
+    if (trial) {
+      followers = Prisma.sql`false`;
+    } else if (event.tradeId) {
       const candidates = await this.prisma.pushSubscription.findMany({
         where: { invalidatedAt: null, user: { role: 'SUBSCRIBER' } },
         select: { userId: true },
@@ -256,6 +263,8 @@ export class WorkerService implements OnModuleDestroy {
         ANNOUNCEMENT: 'COALESCE(np.push_announcements, true)',
       }[category],
     );
+    const positionalAllowed =
+      event.trade?.category === 'POSITIONAL' ? Prisma.sql`COALESCE(np.push_positional, true)` : Prisma.sql`true`;
     const channelAllowed = Prisma.raw(
       [this.transport.webAvailable ? "'WEB_PUSH'" : null, this.transport.nativeAvailable ? "'EXPO'" : null]
         .filter(Boolean)
@@ -274,6 +283,7 @@ export class WorkerService implements OnModuleDestroy {
       WHERE ps.invalidated_at IS NULL
         AND ${channelAllowed}
         AND ${preference}
+        AND ${positionalAllowed}
         AND (u.role = 'ADMIN' OR (sub.starts_at <= now() AND sub.expires_at > now() AND ${followers}))
       ON CONFLICT (event_id, push_subscription_id) DO NOTHING`;
     if (inserted > 0) void this.runPush();

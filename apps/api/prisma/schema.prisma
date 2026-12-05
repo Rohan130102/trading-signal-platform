@@ -69,6 +69,18 @@ enum TradeType {
   SWING
 }
 
+/// Regular signals, or positional trades ("Big Moves") with their own section and public record.
+enum TradeCategory {
+  REGULAR
+  POSITIONAL
+}
+
+/// LIVE goes to subscribers. TRIAL is an administrators-only test, never shown or counted anywhere else.
+enum PublishMode {
+  LIVE
+  TRIAL
+}
+
 enum FeedbackCategory {
   GENERAL
   FEATURE_REQUEST
@@ -357,6 +369,9 @@ model Trade {
   executionQuantity Decimal?          @map("execution_quantity") @db.Decimal(24, 8)
   priority          Priority          @default(NORMAL)
   tradeType         TradeType?        @map("trade_type")
+  category          TradeCategory     @default(REGULAR)
+  /// Fixed once published: a database trigger refuses any change, so a trial can never become live.
+  publishMode       PublishMode       @default(LIVE) @map("publish_mode")
   commentary        String?
   templateId        String?           @map("template_id") @db.Uuid
   usedDefaultLevels Boolean?          @map("used_default_levels")
@@ -386,6 +401,7 @@ model Trade {
   @@index([instrumentId, publishedAt(sort: Desc)])
   @@index([entryExpiresAt])
   @@index([tradeType, publishedAt(sort: Desc)])
+  @@index([publishMode, category, publishedAt(sort: Desc)])
   @@map("trades")
 }
 
@@ -632,6 +648,7 @@ model NotificationPreference {
   pushUpdates       Boolean  @default(true) @map("push_updates")
   pushClosures      Boolean  @default(true) @map("push_closures")
   pushAnnouncements Boolean  @default(true) @map("push_announcements")
+  pushPositional    Boolean  @default(true) @map("push_positional")
   hidePreview       Boolean  @default(false) @map("hide_preview")
   updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

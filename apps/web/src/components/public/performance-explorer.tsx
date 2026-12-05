@@ -1,9 +1,12 @@
 'use client';
 
 import {
+  POSITIONAL_RISK_NOTE,
+  POSITIONAL_SUBLABEL,
   type PublicPerformanceResponse,
   type PublicTradeRecord,
   STATUS_LABELS,
+  type TradeCategory,
   TRADE_TYPE_LABELS,
   TRADE_TYPES,
   type TradeType,
@@ -13,7 +16,7 @@ import { clsx } from 'clsx';
 import { useState, useSyncExternalStore } from 'react';
 import { CumulativeChart } from '@/components/admin/cumulative-chart';
 import { TradeTypeBadge } from '@/components/trade-extras';
-import { Button, Card, CardHeader, Field, Select, Stat } from '@/components/ui';
+import { Button, Card, CardHeader, ErrorState, Field, Loading, Segmented, Select, Stat } from '@/components/ui';
 import { api, queryString } from '@/lib/api';
 import { formatDateTime, percent, signedPoints } from '@/lib/format';
 
@@ -66,24 +69,84 @@ function Result({ record }: { record: PublicTradeRecord }) {
 const PAGE = 25;
 
 /**
+ * Regular and positional trades, each with its own record, figures, chart and filters. Positional trades are a
+ * different kind of opportunity, so they are never added into the regular figures, and the other way round.
+ */
+export function PerformanceTabs({ initial }: { initial: PublicPerformanceResponse }) {
+  const [category, setCategory] = useState<TradeCategory>('REGULAR');
+  return (
+    <div className="flex flex-col gap-4">
+      <Segmented<TradeCategory>
+        label="Trades shown"
+        value={category}
+        onChange={setCategory}
+        className="sm:max-w-xs"
+        options={[
+          { value: 'REGULAR', label: 'Regular' },
+          { value: 'POSITIONAL', label: 'Positional', activeClassName: 'bg-gold-soft text-gold font-semibold' },
+        ]}
+      />
+      {category === 'POSITIONAL' && (
+        <p className="max-w-3xl text-sm text-muted">
+          <span className="font-semibold text-gold">{POSITIONAL_SUBLABEL}.</span> Positional trades allow wider
+          stop-losses and longer holds, and are measured on their own. {POSITIONAL_RISK_NOTE}
+        </p>
+      )}
+      {/* A tab of its own state: switching never carries one record's filters into the other. */}
+      <PerformanceExplorer key={category} category={category} initial={category === 'REGULAR' ? initial : undefined} />
+    </div>
+  );
+}
+
+/**
  * The public record of completed signals: the same trades and the same calculation as the desk's own dashboard,
  * without prices or position sizes. Points appear for one instrument at a time.
  */
-export function PerformanceExplorer({ initial }: { initial: PublicPerformanceResponse }) {
+export function PerformanceExplorer({
+  initial,
+  category = 'REGULAR',
+}: {
+  initial?: PublicPerformanceResponse;
+  category?: TradeCategory;
+}) {
   const [period, setPeriod] = useState<Period>('ALL');
   const [symbol, setSymbol] = useState('');
   const [tradeType, setTradeType] = useState<TradeType | ''>('');
   const [shown, setShown] = useState(PAGE);
   const from = period === 'ALL' ? undefined : daysAgo(Number(period));
+  const load = (filters: { from?: string; symbol?: string; tradeType?: string }) =>
+    api.get<PublicPerformanceResponse>(`/public/performance${queryString({ category, ...filters })}`);
+  // The unfiltered record, for the list of instruments; the same cache entry as the main query with no filters.
+  const base = useQuery({
+    queryKey: ['public', 'performance', category, undefined, '', ''],
+    queryFn: () => load({}),
+    initialData: initial,
+  });
   const query = useQuery({
-    queryKey: ['public', 'performance', from, symbol, tradeType],
-    queryFn: () => api.get<PublicPerformanceResponse>(`/public/performance${queryString({ from, symbol, tradeType })}`),
+    queryKey: ['public', 'performance', category, from, symbol, tradeType],
+    queryFn: () => load({ from, symbol, tradeType }),
     initialData: from || symbol || tradeType ? undefined : initial,
     placeholderData: keepPreviousData,
   });
-  const data = query.data ?? initial;
+  const data = query.data ?? base.data;
+  if (!data) {
+    return query.isError ? (
+      <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+    ) : (
+      <Loading rows={3} label="Loading the record" />
+    );
+  }
   const single = data.instruments.length === 1 ? data.instruments[0] : undefined;
-  const symbols = initial.instruments.map((i) => i.symbol);
+  const symbols = (base.data ?? data).instruments.map((i) => i.symbol);
+  if (!from && !symbol && !tradeType && data.counts.total === 0) {
+    return (
+      <p className="text-sm text-muted">
+        {category === 'POSITIONAL'
+          ? 'No positional trades have been published yet. They will appear here, on their own, as they finish.'
+          : 'No signals have been published yet.'}
+      </p>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">

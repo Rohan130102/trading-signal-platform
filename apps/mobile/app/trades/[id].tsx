@@ -1,5 +1,5 @@
 import type { TradeDetail } from '@signaldesk/domain';
-import { formatDateTime } from '@signaldesk/domain';
+import { formatDateTime, POSITIONAL_RISK_NOTE } from '@signaldesk/domain';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams } from 'expo-router';
@@ -10,7 +10,17 @@ import { haptics } from '@/lib/haptics';
 import { useRealtime } from '@/lib/realtime';
 import { useScreenProtection } from '@/security/Protected';
 import { ScreenshotStrip } from '@/trade/Screenshots';
-import { DirectionBadge, Levels, OutcomeSummary, StatusBadge, StopPanel, Timeline, TradeTypeBadge } from '@/trade';
+import {
+  DirectionBadge,
+  Levels,
+  OutcomeSummary,
+  PositionalBadge,
+  StatusBadge,
+  StopPanel,
+  Timeline,
+  TradeDisclaimer,
+  TradeTypeBadge,
+} from '@/trade';
 import { useColors } from '@/theme';
 import { space } from '@/theme/tokens';
 import {
@@ -139,6 +149,7 @@ export default function TradeScreen() {
                 {t.symbol}
               </T>
               <TradeTypeBadge type={t.tradeType} />
+              <PositionalBadge category={t.category} />
               <StatusBadge status={t.status} />
               {t.priority === 'PRIORITY' && (
                 <Badge tone="update" icon="warning">
@@ -146,6 +157,11 @@ export default function TradeScreen() {
                 </Badge>
               )}
             </View>
+            {t.category === 'POSITIONAL' && (
+              <T v="small" style={{ color: c.gold }} testID="positional-note">
+                {POSITIONAL_RISK_NOTE}
+              </T>
+            )}
             {t.hidden && (
               <Notice tone="neutral" icon="eye-off-outline" title="Hidden from your Signals">
                 Only you see it this way. Alerts about it still arrive, and it stays in History.
@@ -205,6 +221,7 @@ export default function TradeScreen() {
             <Card>
               <Timeline events={t.events} />
             </Card>
+            <TradeDisclaimer category={t.category} />
             <T v="caption" c="subtle" center>
               A published signal is a recommendation, not a confirmed trade. Your result depends on your own entry, size
               and costs.

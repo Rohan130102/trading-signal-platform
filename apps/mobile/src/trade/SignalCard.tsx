@@ -16,7 +16,7 @@ import { haptics } from '@/lib/haptics';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
 import { Badge, T } from '@/ui';
-import { TradeTypeBadge } from './extras';
+import { PositionalBadge, TradeTypeBadge } from './extras';
 import { ChangeLine, DirectionBadge, StatusBadge, Time } from './index';
 
 const OUTCOME = {
@@ -239,6 +239,7 @@ export const SignalCard = memo(function SignalCard({
       </View>
       <View style={styles.meta}>
         <TradeTypeBadge type={card.tradeType} />
+        <PositionalBadge category={card.category} />
         {card.priority === 'PRIORITY' && (
           <Badge tone="update" icon="warning">
             Priority

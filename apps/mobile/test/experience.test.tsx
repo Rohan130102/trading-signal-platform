@@ -101,6 +101,8 @@ const card: Card = {
   stopUpdatedAt: null,
   latestInstruction: null,
   attachmentCount: 0,
+  category: 'REGULAR',
+  publishMode: 'LIVE',
   recentUpdates: [
     update(9),
     update(8, { type: 'TARGETS_MODIFIED', title: 'Targets changed' }),

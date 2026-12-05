@@ -16,12 +16,22 @@ import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { DispatchStatus } from '@/admin/parts';
 import { RemoveTradeSheet } from '@/admin/RemoveTrade';
+import { TrialPanel } from '@/admin/TrialPanel';
 import { AdminScreenshots } from '@/admin/Screenshots';
 import { StopLossSheet, type StopSheetMode } from '@/admin/StopLossSheet';
 import { ActionSheet, type ActionKind } from '@/admin/TradeActions';
 import { api, ApiError } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { DirectionBadge, InstructionNote, Levels, StatusBadge, Timeline, TradeTypeBadge } from '@/trade';
+import {
+  DirectionBadge,
+  InstructionNote,
+  Levels,
+  PositionalBadge,
+  StatusBadge,
+  Timeline,
+  TradeTypeBadge,
+  TrialBadge,
+} from '@/trade';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
 import {
@@ -154,12 +164,15 @@ export default function AdminTrade() {
               {t.symbol}
             </T>
             <TradeTypeBadge type={t.tradeType} />
+            <PositionalBadge category={t.category} />
+            <TrialBadge trial={t.publishMode === 'TRIAL'} />
             <StatusBadge status={t.status} />
             {t.priority === 'PRIORITY' && <Badge tone="update">Priority</Badge>}
           </View>
           <T v="small" c="muted" num>
             Published {formatDateTime(t.publishedAt)} · Version {t.version}
           </T>
+          {t.publishMode === 'TRIAL' && <TrialPanel trade={t} />}
           {t.removal && (
             <View style={{ gap: space.sm }} testID="removed-banner">
               <Notice tone="stop" icon="eye-off-outline" title="Removed from subscriber screens">
@@ -287,7 +300,7 @@ export default function AdminTrade() {
               }}
             />
           </Card>
-          {master && finished && !t.removal && (
+          {master && finished && !t.removal && t.publishMode === 'LIVE' && (
             <Button
               testID="remove-trade-open"
               label="Remove from subscriber screens"

@@ -8,13 +8,27 @@ import {
   type LatestInstruction,
   STOP_CHANGE_LABELS,
   stopHistory,
+  TRADE_CATEGORY_LABELS,
+  tradeDisclaimer,
+  type TradeCategory,
   TRADE_TYPE_LABELS,
   TRADE_TYPES,
   type TradeAttachmentView,
   type TradeType,
 } from '@signaldesk/domain';
 import { clsx } from 'clsx';
-import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Images, Navigation, Siren, X, ZoomIn } from 'lucide-react';
+import {
+  ArrowRight,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Images,
+  Info,
+  Navigation,
+  Siren,
+  X,
+  ZoomIn,
+} from 'lucide-react';
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { formatDateTime, formatFull, formatRelative } from '@/lib/format';
 
@@ -41,6 +55,113 @@ export function TradeTypeBadge({ type, className }: { type: TradeType | null | u
       <span aria-hidden className="size-1.5 rounded-full bg-current" />
       {TRADE_TYPE_LABELS[type]}
     </span>
+  );
+}
+
+/**
+ * A positional trade ("Big Moves"): a separate kind of opportunity with wider levels and longer holding, shown in
+ * gold. It is not a grade and says nothing about how likely the trade is to work.
+ */
+export function PositionalBadge({
+  category,
+  className,
+}: {
+  category: TradeCategory | null | undefined;
+  className?: string;
+}) {
+  if (category !== 'POSITIONAL') return null;
+  return (
+    <span
+      className={clsx(
+        'inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-gold/50 bg-gold-soft px-1.5 py-[1px] text-[11px] font-semibold uppercase tracking-[0.06em] text-gold',
+        className,
+      )}
+    >
+      {TRADE_CATEGORY_LABELS.POSITIONAL}
+    </span>
+  );
+}
+
+/** A trial trade, seen by administrators only. Deliberately plain: a dashed outline and one word. */
+export function TrialBadge({ trial, className }: { trial: boolean | null | undefined; className?: string }) {
+  if (!trial) return null;
+  return (
+    <span
+      title="Trial: only administrators see this trade and get its alerts. It never counts in results."
+      className={clsx(
+        'inline-flex items-center whitespace-nowrap rounded-md border border-dashed border-line-strong px-1.5 py-[1px] text-[11px] font-semibold uppercase tracking-[0.08em] text-muted',
+        className,
+      )}
+    >
+      Trial
+    </span>
+  );
+}
+
+/**
+ * The trade disclaimer, folded away: one line until someone taps it. Never opens by itself and never pops up. The
+ * text and its version come from one place, so the web and the phone always show the same words.
+ */
+export function TradeDisclaimer({
+  category,
+  className,
+}: {
+  category: TradeCategory | null | undefined;
+  className?: string;
+}) {
+  const d = tradeDisclaimer(category);
+  return (
+    <details className={clsx('group rounded-lg border border-line text-[13px]', className)}>
+      <summary className="flex min-h-11 cursor-pointer list-none select-none items-center gap-2 px-3 text-muted hover:text-text [&::-webkit-details-marker]:hidden">
+        <Info className="size-4 shrink-0" aria-hidden />
+        {d.title}
+        <ChevronDown className="ml-auto size-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      <div className="flex flex-col gap-2 border-t border-line px-3 py-3 leading-relaxed text-muted">
+        {d.paragraphs.map((paragraph) => (
+          <p key={paragraph.slice(0, 32)}>{paragraph}</p>
+        ))}
+        <p className="text-xs text-subtle">Version {d.version}</p>
+      </div>
+    </details>
+  );
+}
+
+/** Regular or positional trades, or both. */
+export function CategoryFilter({
+  value,
+  onChange,
+  className,
+}: {
+  value: TradeCategory | null;
+  onChange: (value: TradeCategory | null) => void;
+  className?: string;
+}) {
+  const options: (TradeCategory | null)[] = [null, 'REGULAR', 'POSITIONAL'];
+  return (
+    <div role="group" aria-label="Kind of trade" className={clsx('flex flex-wrap gap-1.5', className)}>
+      {options.map((option) => {
+        const selected = option === value;
+        return (
+          <button
+            key={option ?? 'ALL'}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => onChange(option)}
+            className={clsx(
+              'min-h-9 rounded-full border px-3 text-[13px] font-medium transition-colors',
+              selected
+                ? option === 'POSITIONAL'
+                  ? 'border-gold/60 bg-gold-soft text-gold'
+                  : 'border-text/70 bg-surface text-text'
+                : 'border-line text-muted hover:border-line-strong hover:text-text',
+            )}
+          >
+            {option ? TRADE_CATEGORY_LABELS[option] : 'Regular and positional'}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

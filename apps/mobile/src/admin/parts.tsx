@@ -1,13 +1,23 @@
-import { type DispatchSummary, formatPrice, type SubscriberRow, type TradeSummary } from '@signaldesk/domain';
+import {
+  type AdminTradeDetail,
+  type DispatchSummary,
+  formatPrice,
+  STATUS_LABELS,
+  type SubscriberRow,
+  type TradeSummary,
+} from '@signaldesk/domain';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, Share, StyleSheet, View } from 'react-native';
-import { DirectionBadge, StatusBadge } from '@/trade';
+import { ActionSheet } from '@/admin/TradeActions';
+import { api, ApiError } from '@/lib/api';
+import { DirectionBadge, PositionalBadge, StatusBadge, TrialBadge } from '@/trade';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
-import { Badge, Button, Notice, T, type Tone } from '@/ui';
+import { Badge, Button, Notice, T, type Tone, useToast } from '@/ui';
 
 export function TradeRow({ trade }: { trade: TradeSummary }) {
   const c = useColors();
@@ -28,6 +38,8 @@ export function TradeRow({ trade }: { trade: TradeSummary }) {
         <DirectionBadge direction={trade.direction} />
         <T v="strong">{trade.symbol}</T>
         <StatusBadge status={trade.status} />
+        <PositionalBadge category={trade.category} />
+        <TrialBadge trial={trade.publishMode === 'TRIAL'} />
         <View style={{ flexGrow: 1 }} />
         <T v="caption" c="subtle" num>
           {trade.ref}
@@ -45,7 +57,66 @@ export function TradeRow({ trade }: { trade: TradeSummary }) {
         <View style={{ flexGrow: 1 }} />
         <Ionicons name="chevron-forward" size={14} color={c.subtle} />
       </View>
+      {trade.status === 'PUBLISHED' && <AwaitingActions trade={trade} />}
     </Pressable>
+  );
+}
+
+/**
+ * "Open Trade | Activate Trade", side by side, on a trade awaiting entry. Activating reads the trade fresh and uses
+ * the very same sheet and server operation as the trade screen: if it expired, was cancelled or was activated by
+ * someone else meanwhile, nothing is sent. The sheet sends the version it opened on and one key per press, so a
+ * second administrator, a double tap or a retry cannot activate it twice.
+ */
+function AwaitingActions({ trade }: { trade: TradeSummary }) {
+  const router = useRouter();
+  const client = useQueryClient();
+  const toast = useToast();
+  const [detail, setDetail] = useState<AdminTradeDetail | null>(null);
+  const load = useMutation({
+    mutationFn: () => api.get<AdminTradeDetail>(`/admin/trades/${trade.id}`),
+    onSuccess: (fresh) => {
+      client.setQueryData(['admin', 'trade', trade.id], fresh);
+      if (!fresh.allowedActions.includes('ACTIVATE')) {
+        toast({
+          title: `${fresh.ref} can no longer be activated`,
+          body: `It is ${STATUS_LABELS[fresh.status].toLowerCase()}.`,
+          tone: 'warning',
+        });
+        void client.invalidateQueries({ queryKey: ['admin'] });
+        return;
+      }
+      setDetail(fresh);
+    },
+    onError: (error) =>
+      toast({
+        title: 'Could not open the trade',
+        body: error instanceof ApiError ? error.message : undefined,
+        tone: 'error',
+      }),
+  });
+  return (
+    <View style={styles.awaiting}>
+      <Button
+        testID={`open-${trade.ref}`}
+        label="Open Trade"
+        icon="open-outline"
+        small
+        style={{ flex: 1 }}
+        onPress={() => router.push(`/admin/trades/${trade.id}`)}
+      />
+      <Button
+        testID={`activate-${trade.ref}`}
+        label="Activate Trade"
+        icon="play"
+        variant="primary"
+        small
+        style={{ flex: 1 }}
+        loading={load.isPending}
+        onPress={() => load.mutate()}
+      />
+      {detail && <ActionSheet trade={detail} kind="ACTIVATE" quick onClose={() => setDetail(null)} />}
+    </View>
   );
 }
 
@@ -148,5 +219,6 @@ export function CredentialsCard({
 const styles = StyleSheet.create({
   tradeRow: { padding: space.md, gap: space.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
   tradeTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm },
+  awaiting: { flexDirection: 'row', gap: space.sm, marginTop: space.xs },
   credentials: { padding: space.md, borderRadius: radius.md, gap: 2 },
 });

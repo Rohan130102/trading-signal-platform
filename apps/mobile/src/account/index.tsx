@@ -99,6 +99,11 @@ const PREFERENCES: { key: keyof NotificationPreferences; label: string; hint?: s
   { key: 'pushClosures', label: 'Trade closures' },
   { key: 'pushAnnouncements', label: 'Announcements' },
   {
+    key: 'pushPositional',
+    label: 'Positional trades',
+    hint: 'New positional trades and their updates. Higher-risk; participation is optional.',
+  },
+  {
     key: 'hidePreview',
     label: 'Hide details on the lock screen',
     hint: 'Alerts say only "New update". Open the app for prices.',

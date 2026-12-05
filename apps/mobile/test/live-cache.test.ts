@@ -35,6 +35,8 @@ function summary(overrides: Partial<TradeSummary> = {}): TradeSummary {
     stopUpdatedAt: null,
     latestInstruction: null,
     attachmentCount: 0,
+    category: 'REGULAR',
+    publishMode: 'LIVE',
     ...overrides,
   };
 }

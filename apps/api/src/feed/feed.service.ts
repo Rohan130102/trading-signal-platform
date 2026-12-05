@@ -13,6 +13,7 @@ import {
   type StatusGroup,
   TERMINAL_STATUSES,
   type TradeStatus,
+  type TradeCategory,
   type TradeType,
 } from '@signaldesk/domain';
 import { notFound } from '../common/http.js';
@@ -28,6 +29,7 @@ export interface SignalsQuery {
   symbols: string[];
   direction?: Direction;
   tradeType?: TradeType;
+  category?: TradeCategory;
   status: StatusGroup;
   before?: number;
   limit: number;
@@ -74,6 +76,7 @@ export class FeedService {
       ...(query.symbols.length > 0 ? { instrument: { symbol: { in: query.symbols } } } : {}),
       ...(query.direction ? { direction: query.direction } : {}),
       ...(query.tradeType ? { tradeType: query.tradeType } : {}),
+      ...(query.category ? { category: query.category } : {}),
     };
     const rows = await this.prisma.trade.findMany({
       where,

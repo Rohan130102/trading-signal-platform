@@ -24,6 +24,13 @@ import {
   TRADE_TYPE_LABELS,
   TRADE_TYPES,
   type TradeType,
+  type DecimalString,
+  fillTargetOffsets,
+  type PublishMode,
+  targetOffset,
+  targetOffsets,
+  targetsForEntry,
+  type TradeCategory,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -32,11 +39,12 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DispatchStatus } from '@/admin/parts';
 import { PublishedUploads, ScreenshotPicker } from '@/admin/Screenshots';
+import { TradeFlags } from '@/admin/TradeFlags';
 import { api, ApiError } from '@/lib/api';
 import { newKey } from '@/lib/ids';
 import type { PendingShot } from '@/lib/screenshots';
 import { prefs, secure } from '@/lib/storage';
-import { FeedCard, Levels } from '@/trade';
+import { FeedCard, Levels, TrialBadge } from '@/trade';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
 import {
@@ -82,6 +90,17 @@ interface FormState {
   startAs: 'DEFAULT' | 'AWAITING_ENTRY' | 'ACTIVE';
   /** DEFAULT: the platform's entry window. NONE: no limit. Otherwise minutes. */
   window: string;
+  /** Regular or positional ("Big Moves"). Independent of the trade type and of priority. */
+  category: TradeCategory;
+  /** TRIAL: seen and alerted to administrators only, never counted. Fixed for good once published. */
+  publishMode: PublishMode;
+  /**
+   * Each manual target's distance from a single entry price (target − entry), kept as the reference so the targets
+   * follow when the entry changes. Recorded when a target is typed, and never re-derived from a moved target.
+   */
+  offsets: (DecimalString | null)[];
+  /** Publishing a tested trial for real: the new live trade records where it came from. */
+  basedOn: { id: string; ref: string } | null;
 }
 
 const EMPTY: FormState = {
@@ -100,13 +119,22 @@ const EMPTY: FormState = {
   commentary: '',
   startAs: 'DEFAULT',
   window: 'DEFAULT',
+  category: 'REGULAR',
+  publishMode: 'LIVE',
+  offsets: [null, null, null],
+  basedOn: null,
 };
+
+/** Targets follow the entry only for a single entry price with levels typed by hand. */
+function followsEntry(f: FormState): boolean {
+  return f.custom && f.entryType === 'SINGLE';
+}
 
 const RECENT_KEY = 'recent-instruments';
 
 function Compose() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ direction?: string; symbol?: string; draft?: string }>();
+  const params = useLocalSearchParams<{ direction?: string; symbol?: string; draft?: string; from?: string }>();
   const c = useColors();
   const client = useQueryClient();
   const toast = useToast();
@@ -161,6 +189,32 @@ function Compose() {
     [],
   );
 
+  /**
+   * The entry as typed. Targets typed by hand keep their distance from it, so they move with it: entry 100 with
+   * targets 130, 160 and 200, changed to 110, gives 140, 170 and 210. The stop-loss stays where it was put.
+   */
+  const setEntry = useCallback((value: string) => {
+    setForm((f) =>
+      followsEntry(f)
+        ? { ...f, entryLow: value, targets: targetsForEntry(value, f.targets, f.offsets) as FormState['targets'] }
+        : { ...f, entryLow: value },
+    );
+  }, []);
+  /** Once the entry is settled, targets typed before it get their distance from it. */
+  const settleEntry = useCallback(() => {
+    setForm((f) => (followsEntry(f) ? { ...f, offsets: fillTargetOffsets(f.entryLow, f.targets, f.offsets) } : f));
+  }, []);
+  /** A target typed by hand: its distance from the entry is measured again from what was typed. */
+  const setTarget = useCallback((i: number, value: string) => {
+    setForm((f) => {
+      const targets = [...f.targets] as FormState['targets'];
+      targets[i] = value;
+      const offsets = [...f.offsets];
+      offsets[i] = f.entryType === 'SINGLE' ? targetOffset(f.entryLow, value) : null;
+      return { ...f, targets, offsets };
+    });
+  }, []);
+
   // Restores work in progress: a phone call or a crash must not lose a signal being written.
   useEffect(() => {
     if (hydrated.current || !instruments.data) return;
@@ -182,7 +236,7 @@ function Compose() {
         setRestored(true);
         return;
       }
-      if (params.draft) {
+      if (params.draft || params.from) {
         setRestored(true);
         return;
       }
@@ -211,7 +265,7 @@ function Compose() {
       if (firstChoice) setForm((f) => ({ ...f, instrumentId: firstChoice.id }));
       setRestored(true);
     })();
-  }, [active, instruments.data, params.direction, params.draft, params.symbol]);
+  }, [active, instruments.data, params.direction, params.draft, params.from, params.symbol]);
 
   useEffect(() => {
     if (restored) void secure.setComposer(JSON.stringify({ form, draftRef }));
@@ -235,10 +289,58 @@ function Compose() {
       priority: d.priority ?? 'NORMAL',
       templateId: d.templateId ?? '',
       commentary: d.commentary ?? '',
+      category: d.category ?? 'REGULAR',
+      publishMode: d.publishMode ?? 'LIVE',
+      offsets:
+        (d.entryType ?? 'SINGLE') === 'SINGLE'
+          ? targetOffsets(d.entryLow ?? '', [...(d.targets ?? []), '', '', ''].slice(0, 3))
+          : [null, null, null],
     });
     setDraftRef({ id: draftRow.id, version: draftRow.version });
     if ((d.targets?.length ?? 0) > 0 || d.commentary || d.templateId) setAdvanced(true);
   }, [active, draftRef, draftRow]);
+
+  // "Publish for real" on a trial: the same setup as a new live trade with its own reference. The trial stays a
+  // trial; nothing about it changes.
+  const source = useQuery({
+    queryKey: ['admin', 'trade', params.from],
+    queryFn: () => api.get<AdminTradeDetail>(`/admin/trades/${params.from}`),
+    enabled: Boolean(params.from),
+  });
+  const sourceApplied = useRef<string | null>(null);
+  useEffect(() => {
+    const t = source.data;
+    if (!t || !instruments.data || sourceApplied.current === t.id || t.publishMode !== 'TRIAL') return;
+    sourceApplied.current = t.id;
+    const targets = [...t.targets.map((x) => x.originalPrice ?? x.price), '', '', ''].slice(0, 3) as [
+      string,
+      string,
+      string,
+    ];
+    const upcoming = t.originalStopLoss === null;
+    setDraftRef(null);
+    setForm({
+      ...EMPTY,
+      instrumentId: active.find((i) => i.symbol === t.symbol)?.id ?? active[0]?.id ?? '',
+      direction: t.direction,
+      tradeType: t.tradeType ?? 'INTRADAY',
+      entryType: t.entryType,
+      entryLow: t.entryLow,
+      entryHigh: t.entryType === 'RANGE' ? t.entryHigh : '',
+      custom: !upcoming,
+      levelsLater: upcoming,
+      targets,
+      stopLoss: t.originalStopLoss ?? '',
+      offsets: t.entryType === 'SINGLE' ? targetOffsets(t.entryLow, targets) : [null, null, null],
+      priority: t.priority,
+      category: t.category,
+      commentary: t.commentary ?? '',
+      basedOn: { id: t.id, ref: t.ref },
+    });
+    if (t.commentary) setAdvanced(true);
+  }, [active, instruments.data, source.data]);
+  /** Publishing a trial for real is never one tap: this is switched on on purpose first. */
+  const [confirmLive, setConfirmLive] = useState(false);
 
   const fields = useMemo(
     () => ({
@@ -251,11 +353,15 @@ function Compose() {
       targets: computed.targets,
       stopLoss: computed.upcoming ? undefined : computed.stopLoss,
       priority: form.priority,
+      category: form.category,
+      publishMode: form.basedOn ? ('LIVE' as const) : form.publishMode,
+      basedOnTrialId: form.basedOn?.id,
       templateId: computed.upcoming ? null : form.templateId || null,
       commentary: form.commentary.trim() || undefined,
     }),
     [computed, form],
   );
+  const trial = fields.publishMode === 'TRIAL';
   // Same contents, same key: a double tap or a retry after a lost response cannot publish twice.
   const defaultMode = platform.data?.signalStartMode ?? 'AWAITING_ENTRY';
   const defaultWindow = platform.data?.entryExpiryMinutesDefault ?? 0;
@@ -308,6 +414,8 @@ function Compose() {
         targets: form.custom ? form.targets.map((t) => t.trim()).filter(Boolean) : [],
         stopLoss: form.custom ? form.stopLoss.trim() || null : null,
         priority: form.priority,
+        category: form.category,
+        publishMode: form.basedOn ? 'LIVE' : form.publishMode,
         templateId: form.templateId || null,
         commentary: form.commentary.trim() || undefined,
       };
@@ -342,9 +450,21 @@ function Compose() {
             commentary: form.commentary,
             template: chosenTemplate,
             tradeType: form.tradeType,
+            category: form.category,
+            publishMode: fields.publishMode,
           })
         : null,
-    [chosenTemplate, computed, form.commentary, form.direction, form.priority, form.tradeType, spec],
+    [
+      chosenTemplate,
+      computed,
+      fields.publishMode,
+      form.category,
+      form.commentary,
+      form.direction,
+      form.priority,
+      form.tradeType,
+      spec,
+    ],
   );
 
   const ready = Boolean(spec && form.direction && isSignalReady(computed));
@@ -399,6 +519,11 @@ function Compose() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
         >
+          {form.basedOn && (
+            <Notice tone="neutral" icon="send-outline" title={`Publishing ${form.basedOn.ref} for real`}>
+              As a new live trade with its own reference. Check every price first. The trial stays a trial.
+            </Notice>
+          )}
           {instruments.isPending && <Loading rows={2} label="Loading instruments" />}
           {instruments.isError && <ErrorState error={instruments.error} onRetry={() => void instruments.refetch()} />}
           {instruments.data && active.length === 0 && (
@@ -438,6 +563,15 @@ function Compose() {
               {TRADE_TYPE_HINTS[form.tradeType]}
             </T>
           </View>
+          <TradeFlags
+            category={form.category}
+            priority={form.priority}
+            publishMode={fields.publishMode}
+            onCategory={(v) => set('category', v)}
+            onPriority={(v) => set('priority', v)}
+            onPublishMode={(v) => set('publishMode', v)}
+            trialLocked={Boolean(form.basedOn)}
+          />
           <Segmented
             label="Entry type"
             options={[
@@ -445,7 +579,13 @@ function Compose() {
               { value: 'RANGE', label: 'Price range', testID: 'entry-range' },
             ]}
             value={form.entryType}
-            onChange={(value) => set('entryType', value)}
+            onChange={(value) =>
+              setForm((f) => ({
+                ...f,
+                entryType: value,
+                offsets: value === 'SINGLE' ? targetOffsets(f.entryLow, f.targets) : f.offsets,
+              }))
+            }
           />
           {form.entryType === 'SINGLE' ? (
             <PriceField
@@ -454,7 +594,8 @@ function Compose() {
               big
               label="Entry"
               value={form.entryLow}
-              onChange={(value) => set('entryLow', value)}
+              onChange={setEntry}
+              onBlur={settleEntry}
               error={issue?.field === 'entryLow' ? issue.message : undefined}
               placeholder={spec ? formatPrice(spec, '0').replace(/,/g, '') : '0.00'}
             />
@@ -520,11 +661,7 @@ function Compose() {
                         testID={`custom-target-${i + 1}`}
                         label={i === 0 ? 'Target 1' : `Target ${i + 1} (optional)`}
                         value={value}
-                        onChange={(next) => {
-                          const targets = [...form.targets] as FormState['targets'];
-                          targets[i] = next;
-                          set('targets', targets);
-                        }}
+                        onChange={(next) => setTarget(i, next)}
                       />
                     ))}
                     <PriceField
@@ -574,9 +711,19 @@ function Compose() {
                   onChange={(value) => {
                     if (value && computed.auto) {
                       const targets = [...computed.auto.targets, '', '', ''].slice(0, 3) as FormState['targets'];
-                      setForm((f) => ({ ...f, custom: true, targets, stopLoss: computed.auto?.stopLoss ?? '' }));
+                      setForm((f) => ({
+                        ...f,
+                        custom: true,
+                        targets,
+                        offsets: targetOffsets(f.entryLow, targets),
+                        stopLoss: computed.auto?.stopLoss ?? '',
+                      }));
                     } else {
-                      set('custom', value);
+                      setForm((f) => ({
+                        ...f,
+                        custom: value,
+                        offsets: value ? targetOffsets(f.entryLow, f.targets) : f.offsets,
+                      }));
                     }
                   }}
                 />
@@ -650,19 +797,12 @@ function Compose() {
             style={styles.moreRow}
           >
             <T v="strong" c="muted">
-              Priority, wording and comment
+              Wording and comment
             </T>
             <Ionicons name={advanced ? 'chevron-up' : 'chevron-down'} size={18} color={c.muted} />
           </Pressable>
           {advanced && (
             <View style={{ gap: space.md }}>
-              <ToggleRow
-                testID="compose-priority"
-                label="Priority"
-                hint="Louder alert, and highlighted in the feed."
-                value={form.priority === 'PRIORITY'}
-                onChange={(on) => set('priority', on ? 'PRIORITY' : 'NORMAL')}
-              />
               {signalTemplates.length > 0 && (
                 <View style={{ gap: space.sm }}>
                   <T v="small" c="muted">
@@ -711,18 +851,50 @@ function Compose() {
       {reviewing && previewEvent && (
         <Sheet
           testID="compose-review-sheet"
-          title="Review before publishing"
-          subtitle="This goes to every active subscriber at once."
-          onClose={() => setReviewing(false)}
+          title={
+            trial
+              ? 'Review this trial'
+              : form.basedOn
+                ? `Publish ${form.basedOn.ref} for real?`
+                : 'Review before publishing'
+          }
+          subtitle={
+            trial
+              ? 'Only administrators see it and get its alerts, marked TRIAL. It never counts in results.'
+              : form.basedOn
+                ? `A new live trade goes to every active subscriber at once. ${form.basedOn.ref} stays a trial.`
+                : 'This goes to every active subscriber at once.'
+          }
+          onClose={() => {
+            setReviewing(false);
+            setConfirmLive(false);
+          }}
           footer={
             <>
               {!duplicate && <FormError error={publish.error} />}
+              {form.basedOn && (
+                <ToggleRow
+                  testID="compose-confirm-live"
+                  label="I mean to send this to every active subscriber as a new live trade."
+                  value={confirmLive}
+                  onChange={setConfirmLive}
+                />
+              )}
               <Button
                 testID="compose-publish"
-                label={duplicate ? 'Publish anyway' : 'Publish now'}
+                label={
+                  duplicate
+                    ? 'Publish anyway'
+                    : trial
+                      ? 'Publish trial'
+                      : form.basedOn
+                        ? 'Publish live trade'
+                        : 'Publish now'
+                }
                 variant={duplicate ? 'danger' : form.direction === 'SELL' ? 'sell' : 'buy'}
                 large
                 heavy
+                disabled={Boolean(form.basedOn) && !confirmLive}
                 loading={publish.isPending}
                 onPress={() => publish.mutate(duplicate !== null)}
               />
@@ -824,12 +996,15 @@ function Published({
         <T c="muted" center num>
           {`${trade.direction} ${trade.symbol} · ${trade.ref}`}
         </T>
+        <TrialBadge trial={trade.publishMode === 'TRIAL'} />
         <T v="small" c="muted" center testID="published-start">
-          {live.data.status === 'PUBLISHED'
-            ? live.data.entryExpiresAt
-              ? `Awaiting entry. Cancelled automatically if not active by ${formatDateTime(live.data.entryExpiresAt)}.`
-              : 'Awaiting entry. Activate it from the trade when the entry is reached.'
-            : 'Active now.'}
+          {trade.publishMode === 'TRIAL'
+            ? 'A trial: only administrators see it and get its alerts. Run it like any trade. It never counts in results.'
+            : live.data.status === 'PUBLISHED'
+              ? live.data.entryExpiresAt
+                ? `Awaiting entry. Cancelled automatically if not active by ${formatDateTime(live.data.entryExpiresAt)}.`
+                : 'Awaiting entry. Activate it from the trade when the entry is reached.'
+              : 'Active now.'}
         </T>
         <Card style={{ alignSelf: 'stretch', gap: space.md }}>
           <Levels

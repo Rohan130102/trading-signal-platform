@@ -18,7 +18,7 @@ import { AlertTriangle, ArrowRight, Flag, Navigation, ShieldCheck } from 'lucide
 import { type FormEvent, useState } from 'react';
 import { toast } from 'sonner';
 import { DirectionBadge } from '@/components/trade';
-import { TradeTypeBadge } from '@/components/trade-extras';
+import { PositionalBadge, TradeTypeBadge, TrialBadge } from '@/components/trade-extras';
 import { Button, Dialog, Field, FormError, Input, Segmented, Textarea } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 
@@ -142,6 +142,8 @@ export function StopLossSheet({
             <DirectionBadge direction={trade.direction} />
             <span className="font-semibold">{trade.symbol}</span>
             <TradeTypeBadge type={trade.tradeType} />
+            <PositionalBadge category={trade.category} />
+            <TrialBadge trial={trade.publishMode === 'TRIAL'} />
             <span className="num ml-auto text-xs text-subtle">{trade.ref}</span>
           </div>
           <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
