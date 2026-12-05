@@ -1,6 +1,6 @@
 # Architecture
 
-SignalDesk is a **modular monolith**: one NestJS API, one background worker (same codebase, separate
+SignalEx is a **modular monolith**: one NestJS API, one background worker (same codebase, separate
 process), one Next.js web app and one PostgreSQL database. It communicates signals. It never places
 orders, connects to brokers for execution, or assumes that a subscriber acted on anything.
 

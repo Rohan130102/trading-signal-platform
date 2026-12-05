@@ -8,6 +8,9 @@ import {
   STATUS_GROUP_LABELS,
   STATUS_GROUPS,
   type StatusGroup,
+  TRADE_TYPE_LABELS,
+  TRADE_TYPES,
+  type TradeType,
 } from '@signaldesk/domain';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
@@ -222,6 +225,11 @@ const DIRECTIONS: readonly { value: 'ANY' | Direction; label: string; testID: st
   { value: 'SELL', label: 'Sell', testID: 'direction-sell' },
 ];
 
+const TYPE_OPTIONS: readonly { value: 'ANY' | TradeType; label: string; testID: string }[] = [
+  { value: 'ANY', label: 'All', testID: 'trade-type-any' },
+  ...TRADE_TYPES.map((t) => ({ value: t, label: TRADE_TYPE_LABELS[t], testID: `filter-type-${t}` })),
+];
+
 export function FilterSheet({
   visible,
   value,
@@ -295,6 +303,17 @@ export function FilterSheet({
           options={DIRECTIONS}
           value={draft.direction ?? 'ANY'}
           onChange={(v) => setDraft({ ...draft, direction: v === 'ANY' ? null : v })}
+        />
+      </View>
+      <View style={{ gap: space.sm }}>
+        <T v="label" c="muted" style={styles.caps}>
+          Trade type
+        </T>
+        <Segmented
+          label="Trade type"
+          options={TYPE_OPTIONS}
+          value={draft.tradeType ?? 'ANY'}
+          onChange={(v) => setDraft({ ...draft, tradeType: v === 'ANY' ? null : v })}
         />
       </View>
       {extra}
@@ -399,6 +418,14 @@ export function FilterBar({
               label={value.direction === 'BUY' ? 'Buy' : 'Sell'}
               on
               onPress={() => onChange({ ...value, direction: null })}
+            />
+          )}
+          {value.tradeType && (
+            <Chip
+              icon="close"
+              label={TRADE_TYPE_LABELS[value.tradeType]}
+              on
+              onPress={() => onChange({ ...value, tradeType: null })}
             />
           )}
           {value.symbols.length > 1 &&

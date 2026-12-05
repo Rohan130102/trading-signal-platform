@@ -16,10 +16,12 @@ import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { DispatchStatus } from '@/admin/parts';
 import { RemoveTradeSheet } from '@/admin/RemoveTrade';
+import { AdminScreenshots } from '@/admin/Screenshots';
+import { StopLossSheet, type StopSheetMode } from '@/admin/StopLossSheet';
 import { ActionSheet, type ActionKind } from '@/admin/TradeActions';
 import { api, ApiError } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { DirectionBadge, Levels, StatusBadge, Timeline } from '@/trade';
+import { DirectionBadge, InstructionNote, Levels, StatusBadge, Timeline, TradeTypeBadge } from '@/trade';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
 import {
@@ -40,11 +42,21 @@ import {
   useToast,
 } from '@/ui';
 
-const ACTIONS: { kind: ActionKind; label: string; icon: IconName; tone?: 'primary' | 'danger' }[] = [
+type PageAction = ActionKind | 'TRAIL_INSTRUCTION';
+
+/** Stop-loss changes and trailing instructions share one sheet, opened on the matching choice. */
+const STOP_SHEET: Partial<Record<PageAction, StopSheetMode>> = {
+  MOVE_STOP: 'CUSTOM',
+  MOVE_STOP_BREAKEVEN: 'BREAKEVEN',
+  TRAIL_INSTRUCTION: 'INSTRUCTION',
+};
+
+const ACTIONS: { kind: PageAction; label: string; icon: IconName; tone?: 'primary' | 'danger' }[] = [
   { kind: 'ACTIVATE', label: 'Activate Trade', icon: 'play', tone: 'primary' },
-  { kind: 'MOVE_STOP', label: 'Update Stop-Loss', icon: 'shield-checkmark-outline' },
-  { kind: 'MOVE_STOP_BREAKEVEN', label: 'Breakeven', icon: 'flag-outline' },
-  { kind: 'TRAIL_STOP', label: 'Trail Stop', icon: 'trending-up' },
+  { kind: 'MOVE_STOP', label: 'Update SL / Trail SL', icon: 'shield-checkmark-outline' },
+  { kind: 'MOVE_STOP_BREAKEVEN', label: 'Move SL to Entry', icon: 'flag-outline' },
+  { kind: 'TRAIL_INSTRUCTION', label: 'Trailing Instruction', icon: 'navigate-outline' },
+  { kind: 'TRAIL_STOP', label: 'Trail by Distance', icon: 'trending-up' },
   { kind: 'TARGET_HIT', label: 'Target Reached', icon: 'locate-outline' },
   { kind: 'BOOK_PARTIAL', label: 'Book Partial', icon: 'checkmark-done-outline' },
   { kind: 'CLOSE', label: 'Close Trade', icon: 'checkmark-circle-outline', tone: 'primary' },
@@ -102,7 +114,7 @@ export default function AdminTrade() {
         ? 1500
         : 15_000,
   });
-  const [action, setAction] = useState<ActionKind | null>(null);
+  const [action, setAction] = useState<PageAction | null>(null);
   const [removing, setRemoving] = useState(false);
   const master = useSession().me?.isMasterAdmin === true;
   const client = useQueryClient();
@@ -116,7 +128,7 @@ export default function AdminTrade() {
     onError: (error) => toast({ tone: 'error', title: 'Not restored', body: errorMessage(error) }),
   });
   const t = trade.data;
-  const available = useMemo(() => (t?.allowedActions ?? []) as ActionKind[], [t?.allowedActions]);
+  const available = useMemo(() => (t?.allowedActions ?? []) as PageAction[], [t?.allowedActions]);
   const refresh = useCallback(() => trade.refetch(), [trade]);
   const shown = ACTIONS.filter((a) => available.includes(a.kind));
   const finished = t ? TERMINAL_STATUSES.includes(t.status) : false;
@@ -141,6 +153,7 @@ export default function AdminTrade() {
             <T v="title" accessibilityRole="header">
               {t.symbol}
             </T>
+            <TradeTypeBadge type={t.tradeType} />
             <StatusBadge status={t.status} />
             {t.priority === 'PRIORITY' && <Badge tone="update">Priority</Badge>}
           </View>
@@ -174,6 +187,7 @@ export default function AdminTrade() {
               stopLoss={t.stopLoss}
               originalStopLoss={t.originalStopLoss}
             />
+            {t.latestInstruction && <InstructionNote instruction={t.latestInstruction} />}
             {t.execution && (
               <>
                 <Divider />
@@ -251,6 +265,7 @@ export default function AdminTrade() {
               </Card>
             </>
           )}
+          {!t.removal && <AdminScreenshots trade={t} />}
           <SectionTitle>Timeline</SectionTitle>
           <Card>
             <Timeline
@@ -287,7 +302,12 @@ export default function AdminTrade() {
             icon="add"
             onPress={() => router.push({ pathname: '/compose', params: { symbol: t.symbol, direction: t.direction } })}
           />
-          {action && <ActionSheet key={action} trade={t} kind={action} onClose={() => setAction(null)} />}
+          {action && STOP_SHEET[action] && (
+            <StopLossSheet key={action} trade={t} initialMode={STOP_SHEET[action]} onClose={() => setAction(null)} />
+          )}
+          {action && !STOP_SHEET[action] && action !== 'TRAIL_INSTRUCTION' && (
+            <ActionSheet key={action} trade={t} kind={action} onClose={() => setAction(null)} />
+          )}
           {removing && <RemoveTradeSheet trade={t} onClose={() => setRemoving(false)} />}
         </>
       )}

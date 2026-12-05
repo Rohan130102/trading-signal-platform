@@ -11,17 +11,17 @@ import './globals.css';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: { default: 'SignalDesk', template: '%s · SignalDesk' },
+  title: { default: 'SignalEx', template: '%s · SignalEx' },
   description:
     'Structured trading signals and every update to them. This service communicates signals only and does not place trades.',
   manifest: '/manifest.webmanifest',
-  appleWebApp: { capable: true, title: 'SignalDesk', statusBarStyle: 'black-translucent' },
+  appleWebApp: { capable: true, title: 'SignalEx', statusBarStyle: 'black-translucent' },
   icons: { apple: '/apple-touch-icon.png' },
   robots: { index: false, follow: false },
 };
 
 export const viewport: Viewport = {
-  themeColor: '#0b0d10',
+  themeColor: '#09090b',
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',

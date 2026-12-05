@@ -18,6 +18,7 @@ import {
   Segmented,
   Switch,
 } from '@/components/ui';
+import { FeedbackCard } from '@/components/subscriber/feedback';
 import { SupportContact } from '@/components/subscriber/status';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime, formatLocalDate } from '@/lib/format';
@@ -303,6 +304,7 @@ export default function AccountPage() {
           </div>
         </Card>
         <NotificationsCard />
+        {me.data?.role === 'SUBSCRIBER' && <FeedbackCard />}
         <Card>
           <CardHeader title="Appearance" />
           <div className="px-4 pb-4 sm:px-5">

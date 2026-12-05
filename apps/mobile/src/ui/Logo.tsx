@@ -1,20 +1,30 @@
-import Svg, { Path, Rect } from 'react-native-svg';
-import { useColors } from '@/theme';
+import { Image } from 'react-native';
+import FULL from '../../assets/logo-full.png';
+import MARK from '../../assets/logo-mark.png';
 
-/** The same rising line as the app icon. */
-export function Logo({ size = 44 }: { size?: number }) {
-  const c = useColors();
-  return (
-    <Svg width={size} height={size} viewBox="0 0 100 100" accessibilityRole="image" accessibilityLabel="SignalDesk">
-      <Rect width={100} height={100} rx={24} fill={c.raised} />
-      <Path
-        d="M20 68 L41 47 L55 59 L80 32 M62 32 L80 32 L80 50"
-        fill="none"
-        stroke={c.buy}
-        strokeWidth={8}
-        strokeLinecap="round"
-        strokeLinejoin="round"
+/**
+ * The SignalEx mark, exactly as drawn, on its own near-black tile (the same in light and dark themes, like an app
+ * icon). `full` adds the wordmark underneath.
+ */
+export function Logo({ size = 44, full = false }: { size?: number; full?: boolean }) {
+  if (full) {
+    return (
+      <Image
+        source={FULL}
+        accessibilityRole="image"
+        accessibilityLabel="SignalEx"
+        style={{ width: size, height: Math.round((size * 486) / 640), borderRadius: size * 0.08 }}
+        resizeMode="contain"
       />
-    </Svg>
+    );
+  }
+  return (
+    <Image
+      source={MARK}
+      accessibilityRole="image"
+      accessibilityLabel="SignalEx"
+      style={{ width: size, height: size, borderRadius: size * 0.24 }}
+      resizeMode="cover"
+    />
   );
 }

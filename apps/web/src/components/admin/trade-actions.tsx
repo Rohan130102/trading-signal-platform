@@ -20,6 +20,9 @@ import {
   canon,
   singleEntry,
   type TrailingStopWording,
+  TRADE_TYPE_LABELS,
+  TRADE_TYPES,
+  type TradeType,
   validateSignalLevels,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -549,10 +552,11 @@ function TrailForm({ trade, run, pending, error }: FormProps) {
             <span className="text-muted">(was {stopText(trade)})</span>
           </p>
           <p className="mt-1 text-[13px] text-muted">
-            Subscribers read:{' '}
+            Subscribers read (default wording): “SL Trailed — SL: {stopText(trade)} → {next}
             {wording === 'GENERAL'
-              ? `“Trail the stop-loss on trade ${trade.ref} to ${next}.”`
-              : `“Stop-loss on trade ${trade.ref} trailed from ${stopText(trade)} to ${next} (${formatPoints(points.trim() || '0')} pts from ${formatPrice(trade, reference.trim() || '0')}).”`}
+              ? ''
+              : ` (${formatPoints(points.trim() || '0')} pts from ${formatPrice(trade, reference.trim() || '0')})`}
+            ”
           </p>
         </div>
       )}
@@ -835,6 +839,7 @@ function CorrectForm({ trade, run, pending, error }: FormProps) {
   const [exitedAt, setExitedAt] = useState('');
   const [fees, setFees] = useState('');
   const [closeReason, setCloseReason] = useState<CloseReason | ''>('');
+  const [tradeType, setTradeType] = useState<TradeType | ''>('');
   const selected = currentClosures.find((c) => c.id === closureId);
   const exitTouched = Boolean(exitPrice.trim() || exitedAt || fees.trim() || closeReason);
   // What each exit's result would become. Only exits this correction changes are listed.
@@ -868,6 +873,7 @@ function CorrectForm({ trade, run, pending, error }: FormProps) {
       exitedAt: exitedAt ? new Date(exitedAt).toISOString() : undefined,
       fees: optional(fees),
       closeReason: closeReason || undefined,
+      tradeType: tradeType && tradeType !== trade.tradeType ? tradeType : undefined,
     });
   };
   return (
@@ -879,6 +885,24 @@ function CorrectForm({ trade, run, pending, error }: FormProps) {
       <Field label="Why is this being corrected?" required>
         {(c) => <Input {...c} autoFocus value={reason} onChange={(e) => setReason(e.target.value)} />}
       </Field>
+
+      <CorrectSection title="Trade type">
+        <Field
+          label="Type"
+          hint={`Now ${trade.tradeType ? TRADE_TYPE_LABELS[trade.tradeType] : 'not classified (published before types existed)'}`}
+        >
+          {(c) => (
+            <Select {...c} value={tradeType} onChange={(e) => setTradeType(e.target.value as TradeType | '')}>
+              <option value="">Keep as it is</option>
+              {TRADE_TYPES.filter((t) => t !== trade.tradeType).map((t) => (
+                <option key={t} value={t}>
+                  {TRADE_TYPE_LABELS[t]}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      </CorrectSection>
 
       <CorrectSection title="Published levels">
         <PriceInput

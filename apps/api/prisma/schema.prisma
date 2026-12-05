@@ -59,6 +59,30 @@ enum EventType {
   URGENT_INSTRUCTION
   CORRECTION
   ANNOUNCEMENT
+  TRAIL_INSTRUCTION
+}
+
+/// How long a trade is meant to be held. Null on trades published before types existed.
+enum TradeType {
+  SCALPING
+  INTRADAY
+  SWING
+}
+
+enum FeedbackCategory {
+  GENERAL
+  FEATURE_REQUEST
+  BUG
+  SIGNALS
+  NOTIFICATIONS
+  DESIGN
+  OTHER
+}
+
+enum FeedbackStatus {
+  NEW
+  REVIEWED
+  RESOLVED
 }
 
 enum CalculationBasis {
@@ -181,6 +205,9 @@ model User {
   resetsIssued      PasswordResetRequest[]      @relation("ResetRequestIssuedBy")
   resetsCompleted   PasswordResetRequest[]      @relation("ResetRequestCompletedBy")
   notices           UserNotice[]
+  attachmentsAdded  TradeAttachment[]           @relation("AttachmentUploadedBy")
+  attachmentsTaken  TradeAttachment[]           @relation("AttachmentRemovedBy")
+  feedback          Feedback[]
 
   @@index([role, status])
   @@index([email])
@@ -329,6 +356,7 @@ model Trade {
   executionEntry    Decimal?          @map("execution_entry") @db.Decimal(24, 8)
   executionQuantity Decimal?          @map("execution_quantity") @db.Decimal(24, 8)
   priority          Priority          @default(NORMAL)
+  tradeType         TradeType?        @map("trade_type")
   commentary        String?
   templateId        String?           @map("template_id") @db.Uuid
   usedDefaultLevels Boolean?          @map("used_default_levels")
@@ -344,19 +372,95 @@ model Trade {
   createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  instrument Instrument?            @relation(fields: [instrumentId], references: [id], onDelete: Restrict)
-  template   SignalTemplate?        @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  createdBy  User                   @relation("TradeCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  events     SignalEvent[]
-  closures   TradeClosure[]
-  executions TradeExecutionRecord[]
-  archive    TradeArchive?
-  removal    TradeRemoval?
+  instrument  Instrument?            @relation(fields: [instrumentId], references: [id], onDelete: Restrict)
+  template    SignalTemplate?        @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  createdBy   User                   @relation("TradeCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  events      SignalEvent[]
+  closures    TradeClosure[]
+  executions  TradeExecutionRecord[]
+  archive     TradeArchive?
+  removal     TradeRemoval?
+  attachments TradeAttachment[]
 
   @@index([status, publishedAt(sort: Desc)])
   @@index([instrumentId, publishedAt(sort: Desc)])
   @@index([entryExpiresAt])
+  @@index([tradeType, publishedAt(sort: Desc)])
   @@map("trades")
+}
+
+/// A screenshot attached to a trade. The image is re-encoded by the server and kept in its own row, never
+/// in the trade. Removing one clears the image and keeps the row, so the record of what was shown stays.
+model TradeAttachment {
+  id            String    @id @db.Uuid
+  tradeId       String    @map("trade_id") @db.Uuid
+  caption       String?
+  mimeType      String    @map("mime_type")
+  width         Int
+  height        Int
+  bytes         Int
+  sha256        String
+  image         Bytes?
+  thumb         Bytes?
+  thumbWidth    Int       @map("thumb_width")
+  thumbHeight   Int       @map("thumb_height")
+  /// What was uploaded, before re-encoding, for the record.
+  originalBytes Int       @map("original_bytes")
+  originalType  String    @map("original_type")
+  uploadedById  String    @map("uploaded_by_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  removedAt     DateTime? @map("removed_at") @db.Timestamptz(3)
+  removedById   String?   @map("removed_by_id") @db.Uuid
+
+  trade      Trade @relation(fields: [tradeId], references: [id], onDelete: Restrict)
+  uploadedBy User  @relation("AttachmentUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  removedBy  User? @relation("AttachmentRemovedBy", fields: [removedById], references: [id], onDelete: Restrict)
+
+  @@index([tradeId, createdAt])
+  @@map("trade_attachments")
+}
+
+/// Private feedback from a member. Only administrators read it.
+model Feedback {
+  id             String           @id @default(uuid()) @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  category       FeedbackCategory
+  rating         Int?
+  message        String
+  status         FeedbackStatus   @default(NEW)
+  appVersion     String?          @map("app_version")
+  platform       String?
+  idempotencyKey String           @unique @map("idempotency_key")
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  statusAt       DateTime?        @map("status_at") @db.Timestamptz(3)
+
+  user       User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  screenshot FeedbackScreenshot?
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([category, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("feedback")
+}
+
+/// The optional screenshot sent with a piece of feedback, re-encoded by the server like trade screenshots.
+model FeedbackScreenshot {
+  feedbackId  String   @id @map("feedback_id") @db.Uuid
+  mimeType    String   @map("mime_type")
+  width       Int
+  height      Int
+  bytes       Int
+  image       Bytes
+  thumb       Bytes
+  thumbWidth  Int      @map("thumb_width")
+  thumbHeight Int      @map("thumb_height")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  feedback Feedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+
+  @@map("feedback_screenshots")
 }
 
 /// Append-only (database trigger). Sequence, timestamp and hash are assigned by the database.
@@ -557,7 +661,7 @@ model AuditLog {
 
 model AppSettings {
   id                        Int       @id @default(1)
-  serviceName               String    @default("SignalDesk") @map("service_name")
+  serviceName               String    @default("SignalEx") @map("service_name")
   businessTimezone          String    @default("Asia/Kolkata") @map("business_timezone")
   supportContact            String    @default("") @map("support_contact")
   renewalInstructions       String    @default("") @map("renewal_instructions")

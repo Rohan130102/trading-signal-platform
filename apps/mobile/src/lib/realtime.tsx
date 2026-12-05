@@ -8,10 +8,11 @@ import {
 import NetInfo from '@react-native-community/netinfo';
 import { type InfiniteData, type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, LayoutAnimation } from 'react-native';
 import { api, getApiToken } from './api';
 import { API, socketUrl } from './config';
 import { haptics } from './haptics';
+import { applyLiveEvent, changesState } from './live-cache';
 import { type PushArrival, setAppBadge } from './push';
 
 /** React Native's WebSocket takes headers as a third argument. Browsers have no equivalent. */
@@ -173,12 +174,29 @@ export function RealtimeProvider({ enabled, children }: { enabled: boolean; chil
       isOffline: () => offline,
       onState: setState,
       onAccessChanged: () => afterAccessChanged(client),
-      // A trade was taken off subscriber screens or a rule changed (screenshots, history): read it all again.
-      onRefresh: () => void client.invalidateQueries(),
+      // A trade was taken off subscriber screens or a rule changed (history): read it all again. Screenshots
+      // added to or removed from one trade reload only that trade.
+      onRefresh: (reason) => {
+        const match = /^TRADE_ATTACHMENTS:([0-9a-f-]{36})$/i.exec(reason);
+        if (match?.[1]) refreshLists(match[1]);
+        else void client.invalidateQueries();
+      },
+      // After a reconnect (or coming back from the background) the server replays what was missed, and the
+      // lists are read again too, so they match the database even after a long gap.
+      onResumed: () => {
+        for (const key of ['signals', 'active', 'history', 'trade']) void client.invalidateQueries({ queryKey: [key] });
+        void client.invalidateQueries({ queryKey: ['admin', 'trades'] });
+        void client.invalidateQueries({ queryKey: ['admin', 'trade'] });
+      },
       onEvent: (event) => {
         // Live events arrive exactly once and in order (see LiveConnection), so counting here is safe.
         client.setQueriesData<InfiniteData<FeedPage>>({ queryKey: ['feed'] }, (data) => mergeIntoFeed(data, event));
+        // The trade changes where it is, straight away: an activated trade is the same card, now active.
+        // A short animation when it changes state, so a card moving between groups is easy to follow.
+        if (changesState(event)) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+        applyLiveEvent(client, event);
         setUnread((n) => n + 1);
+        // Then the lists are read again in the background, and the server's answer wins.
         refreshLists(event.tradeId);
         announce({
           eventId: event.id,

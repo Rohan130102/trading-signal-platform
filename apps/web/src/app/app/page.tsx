@@ -1,10 +1,12 @@
 'use client';
 
-import { TITLES, type TradeSummary } from '@signaldesk/domain';
+import { TITLES, TRADE_TYPE_LABELS, type TradeSummary, type TradeType } from '@signaldesk/domain';
 import { useQuery } from '@tanstack/react-query';
 import { Activity } from 'lucide-react';
 import Link from 'next/link';
+import { useState } from 'react';
 import { TradeCard } from '@/components/trade';
+import { TradeTypeFilter } from '@/components/trade-extras';
 import { PushPrompt } from '@/components/subscriber/push-prompt';
 import { buttonClass, EmptyState, ErrorState, Loading, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -38,7 +40,10 @@ export default function SignalsPage() {
     queryKey: ['active'],
     queryFn: () => api.get<{ trades: TradeSummary[] }>('/trades/active'),
   });
-  const trades = active.data?.trades ?? [];
+  const [type, setType] = useState<TradeType | null>(null);
+  const all = active.data?.trades ?? [];
+  // Live trades are few, so the type filter works on what is already here and live updates keep flowing in.
+  const trades = type ? all.filter((t) => t.tradeType === type) : all;
   const running = trades.filter((t) => t.status !== 'PUBLISHED');
   const upcoming = trades.filter((t) => t.status === 'PUBLISHED');
   return (
@@ -47,7 +52,16 @@ export default function SignalsPage() {
       <PushPrompt />
       {active.isPending && <Loading rows={3} label="Loading signals" />}
       {active.isError && <ErrorState error={active.error} onRetry={() => void active.refetch()} />}
-      {active.isSuccess && trades.length === 0 && (
+      {active.isSuccess && all.length > 0 && <TradeTypeFilter value={type} onChange={setType} className="mb-4" />}
+      {active.isSuccess && all.length > 0 && trades.length === 0 && type && (
+        <EmptyState
+          icon={<Activity className="size-5" aria-hidden />}
+          title={`No live ${TRADE_TYPE_LABELS[type]} trades`}
+        >
+          Choose All types to see every live trade.
+        </EmptyState>
+      )}
+      {active.isSuccess && all.length === 0 && (
         <EmptyState
           icon={<Activity className="size-5" aria-hidden />}
           title="No Signals Yet"

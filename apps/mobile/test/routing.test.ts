@@ -46,6 +46,8 @@ describe('where someone belongs', () => {
     expect(gateRedirect(signedIn(), [])).toBe('/feed');
     expect(gateRedirect(signedIn(), ['(subscriber)', 'history'])).toBeNull();
     expect(gateRedirect(signedIn(), ['trades', 'abc'])).toBeNull();
+    // The full-screen screenshot viewer is open to both roles; the server decides which pictures load.
+    expect(gateRedirect(signedIn(), ['shots'])).toBeNull();
   });
 
   it('shows only the renewal screen once access has ended', () => {
@@ -53,6 +55,7 @@ describe('where someone belongs', () => {
     expect(gateRedirect(expired, ['(subscriber)', 'feed'])).toBe('/access-ended');
     expect(gateRedirect(expired, ['trades', 'abc'])).toBe('/access-ended');
     expect(gateRedirect(expired, ['access-ended'])).toBeNull();
+    expect(gateRedirect(expired, ['shots'])).toBe('/access-ended');
   });
 
   it('sends administrators to their desk, and their trades to their own screen', () => {
@@ -62,6 +65,7 @@ describe('where someone belongs', () => {
     expect(gateRedirect(admin, ['trades', 'abc'])).toBe('/admin/trades/abc');
     expect(gateRedirect(admin, ['compose'])).toBeNull();
     expect(gateRedirect(admin, ['admin', 'performance'])).toBeNull();
+    expect(gateRedirect(admin, ['shots'])).toBeNull();
   });
 });
 

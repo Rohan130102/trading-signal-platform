@@ -60,7 +60,7 @@ describe('subscription enquiries', () => {
         .slice(before)
         .find((m) => m.text.includes(email)),
     );
-    expect(mail.subject).toBe('SignalDesk — New Subscription Enquiry');
+    expect(mail.subject).toBe('SignalEx — New Subscription Enquiry');
     expect(mail.replyTo).toBe(email);
     for (const part of [
       'Name: Asha Rao',

@@ -126,8 +126,8 @@ describe('web push', () => {
     expect(push?.headers.ttl).toBe('3600');
     expect(push?.headers.urgency).toBe('high');
     const message = decrypt(device, push?.body as string);
-    expect(message.title).toBe('New signal: BUY XAU/USD');
-    expect(message.body).toContain('Stop-loss: 3,120.00');
+    expect(message.title).toBe('INTRADAY · BUY XAU/USD');
+    expect(message.body).toContain('Entry: $3,300.00 | SL: $3,120.00');
     expect(message.url).toBe(`/app/trades/${trade.id}`);
   });
 

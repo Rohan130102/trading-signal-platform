@@ -8,6 +8,9 @@ import {
   type TradeStatus,
   type TradeSummary,
   formatPrice,
+  TRADE_TYPE_LABELS,
+  TRADE_TYPES,
+  type TradeType,
 } from '@signaldesk/domain';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, Archive, Plus, Search } from 'lucide-react';
@@ -16,6 +19,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { canRemove, RemoveTradesDialog, useRestoreTrades } from '@/components/admin/remove-trades';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
+import { TradeTypeBadge } from '@/components/trade-extras';
 import {
   Badge,
   Button,
@@ -45,6 +49,7 @@ export default function AdminTradesPage() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<TradeStatus | 'LIVE' | ''>('LIVE');
   const [symbol, setSymbol] = useState('');
+  const [tradeType, setTradeType] = useState<TradeType | ''>('');
   const [page, setPage] = useState(1);
   const [archived, setArchived] = useState<'ANY' | 'ARCHIVED' | 'NOT_ARCHIVED'>('ANY');
   const [removed, setRemoved] = useState<'ANY' | 'REMOVED' | 'NOT_REMOVED'>('ANY');
@@ -57,14 +62,14 @@ export default function AdminTradesPage() {
     queryFn: () => api.get<{ instruments: { id: string; symbol: string }[] }>('/admin/instruments'),
   });
   const trades = useQuery({
-    queryKey: ['admin', 'trades', q, status, symbol, page, archived, removed],
+    queryKey: ['admin', 'trades', q, status, symbol, tradeType, page, archived, removed],
     queryFn: () =>
       api.get<Result>(
-        `/admin/trades${queryString({ q, symbol, page, pageSize: 25, archived, removed, live: status === 'LIVE' ? 'true' : undefined, status: status === 'LIVE' ? undefined : status })}`,
+        `/admin/trades${queryString({ q, symbol, tradeType, page, pageSize: 25, archived, removed, live: status === 'LIVE' ? 'true' : undefined, status: status === 'LIVE' ? undefined : status })}`,
       ),
     placeholderData: keepPreviousData,
   });
-  const filtered = Boolean(q || symbol || status !== '');
+  const filtered = Boolean(q || symbol || tradeType || status !== '');
   const done = (message: string) => {
     toast.success(message);
     setSelected(new Set());
@@ -116,7 +121,7 @@ export default function AdminTradesPage() {
           </Link>
         }
       />
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-[2fr_1fr_1fr_1fr_1fr]">
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr]">
         <Field label="Search" className="col-span-2 sm:col-span-1">
           {(c) => (
             <div className="relative">
@@ -136,6 +141,25 @@ export default function AdminTradesPage() {
                 }}
               />
             </div>
+          )}
+        </Field>
+        <Field label="Type">
+          {(c) => (
+            <Select
+              {...c}
+              value={tradeType}
+              onChange={(e) => {
+                setTradeType(e.target.value as TradeType | '');
+                setPage(1);
+              }}
+            >
+              <option value="">All types</option>
+              {TRADE_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {TRADE_TYPE_LABELS[t]}
+                </option>
+              ))}
+            </Select>
           )}
         </Field>
         <Field label="State">
@@ -330,7 +354,10 @@ export default function AdminTradesPage() {
                       <span className="num ml-2 text-xs text-subtle">{t.ref}</span>
                     </td>
                     <td className="px-4 py-2.5">
-                      <DirectionBadge direction={t.direction} />
+                      <span className="flex items-center gap-1.5">
+                        <DirectionBadge direction={t.direction} />
+                        <TradeTypeBadge type={t.tradeType} />
+                      </span>
                     </td>
                     <td className="px-4 py-2.5">
                       <StatusBadge status={t.status} /> {t.archivedAt && <Badge>Archived</Badge>}{' '}

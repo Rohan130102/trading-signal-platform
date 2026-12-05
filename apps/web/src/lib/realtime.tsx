@@ -1,6 +1,18 @@
 'use client';
 
-import { type ConnectionState, type FeedEvent, type FeedPage, LiveConnection } from '@signaldesk/domain';
+import {
+  type AdminTradeDetail,
+  applyEventToDetail,
+  applyEventToList,
+  applyEventToTrade,
+  type ConnectionState,
+  type FeedEvent,
+  type FeedPage,
+  type HistoryResponse,
+  LiveConnection,
+  type TradeDetail,
+  type TradeSummary,
+} from '@signaldesk/domain';
 import { type InfiniteData, type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -45,6 +57,38 @@ function mergeIntoFeed(data: InfiniteData<FeedPage> | undefined, event: FeedEven
   };
 }
 
+/**
+ * The update is applied to every copy of the trade on screen at once, so a card changes in place (an
+ * awaiting trade becomes active where it stands). Lists are then reloaded quietly in the background, and
+ * the server's answer, which is authoritative, replaces the patched copy without anything flashing.
+ */
+function applyInPlace(client: QueryClient, event: FeedEvent): void {
+  if (!event.tradeId) return;
+  client.setQueryData<TradeDetail>(['trade', event.tradeId], (d) => (d ? applyEventToDetail(d, event) : d));
+  client.setQueryData<AdminTradeDetail>(['admin', 'trade', event.tradeId], (d) =>
+    d ? { ...applyEventToTrade(d, event), events: d.events } : d,
+  );
+  client.setQueriesData<TradeSummary[] | { trades: TradeSummary[] }>({ queryKey: ['active'] }, (d) => {
+    if (!d) return d;
+    return Array.isArray(d) ? applyEventToList(d, event) : { ...d, trades: applyEventToList(d.trades, event) };
+  });
+  client.setQueriesData<HistoryResponse>({ queryKey: ['history'] }, (d) =>
+    d ? { ...d, trades: applyEventToList(d.trades, event) } : d,
+  );
+  client.setQueriesData<{ trades: TradeSummary[] }>({ queryKey: ['admin', 'trades'] }, (d) =>
+    d ? { ...d, trades: applyEventToList(d.trades, event) } : d,
+  );
+}
+
+/** Reloads what is on screen for one trade: its screenshots changed, nothing else. */
+function refreshTrade(client: QueryClient, tradeId: string): void {
+  void client.invalidateQueries({ queryKey: ['trade', tradeId] });
+  void client.invalidateQueries({ queryKey: ['admin', 'trade', tradeId] });
+  void client.invalidateQueries({ queryKey: ['active'] });
+  void client.invalidateQueries({ queryKey: ['history'] });
+  void client.invalidateQueries({ queryKey: ['admin', 'trades'] });
+}
+
 function afterAccessChanged(client: QueryClient): void {
   // Whatever private data is held in memory goes now, not whenever the next screen loads.
   for (const key of ['feed', 'active', 'history', 'trade', 'symbols']) client.removeQueries({ queryKey: [key] });
@@ -64,9 +108,22 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       onState: setState,
       onAccessChanged: () => afterAccessChanged(client),
       // A trade was removed from subscriber screens or a rule changed: everything shown is read again.
-      onRefresh: () => void client.invalidateQueries(),
+      // Screenshots added to one trade reload only that trade.
+      onRefresh: (reason) => {
+        const match = /^TRADE_ATTACHMENTS:([0-9a-f-]{36})$/i.exec(reason);
+        if (match?.[1]) refreshTrade(client, match[1]);
+        else void client.invalidateQueries();
+      },
+      // After a reconnect the server replays what was missed; the lists are also read again, so they
+      // match the database even if the connection was gone for longer than the replay covers.
+      onResumed: () => {
+        void client.invalidateQueries({ queryKey: ['active'] });
+        void client.invalidateQueries({ queryKey: ['trade'] });
+        void client.invalidateQueries({ queryKey: ['history'] });
+      },
       onEvent: (event) => {
         client.setQueriesData<InfiniteData<FeedPage>>({ queryKey: ['feed'] }, (data) => mergeIntoFeed(data, event));
+        applyInPlace(client, event);
         setUnread((n) => n + 1);
         if (event.tradeId) void client.invalidateQueries({ queryKey: ['trade', event.tradeId] });
         void client.invalidateQueries({ queryKey: ['active'] });

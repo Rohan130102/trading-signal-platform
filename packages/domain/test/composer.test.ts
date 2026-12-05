@@ -136,10 +136,25 @@ describe('preview of what subscribers get', () => {
       template: { title: 'BUY {{instrument}}', body: 'Entry {{entry}} stop {{stop}} target {{target1}}' },
     });
     expect(event?.title).toBe('BUY XAU/USD');
-    expect(event?.body).toBe('Entry 3,300.00 stop 3,150.00 target 3,600.00');
+    // The same wording the server publishes, currency symbol included.
+    expect(event?.body).toBe('Entry $3,300.00 stop $3,150.00 target $3,600.00');
     expect(event?.payload.comment).toBe('watch the open');
     expect(event?.payload.after?.targets[0]?.price).toBe('3600');
     expect(event?.tone).toBe('BUY');
+  });
+
+  it('starts the title with the trade type, as the alert will', () => {
+    const event = previewSignalEvent({
+      spec: gold,
+      direction: 'BUY',
+      composed: composeSignal(form, gold),
+      priority: 'NORMAL',
+      commentary: '',
+      template: { title: 'BUY {{instrument}}', body: 'Entry {{entry}}' },
+      tradeType: 'SCALPING',
+    });
+    expect(event?.title).toBe('SCALPING · BUY XAU/USD');
+    expect(event?.payload.tradeType).toBe('SCALPING');
   });
 
   it('gives nothing while the signal has problems', () => {
@@ -277,7 +292,7 @@ describe('upcoming range trades in the composer', () => {
       template: defaultTemplate('UPCOMING_TRADE'),
     });
     expect(event?.title).toBe('Upcoming trade: BUY XAU/USD');
-    expect(event?.body).toBe('Entry zone: 3,300.00 to 3,310.00\nAwaiting activation');
+    expect(event?.body).toBe('Entry zone: $3,300.00 to $3,310.00\nAwaiting activation');
     expect(event?.payload.after).toMatchObject({ stopLoss: null, targets: [] });
     expect(defaultSignalTemplateKind('BUY', 'PRIORITY', true)).toBe('UPCOMING_TRADE');
   });

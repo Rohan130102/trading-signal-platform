@@ -9,7 +9,8 @@ import { api, ApiError } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
 import { useRealtime } from '@/lib/realtime';
 import { useScreenProtection } from '@/security/Protected';
-import { DirectionBadge, Levels, OutcomeSummary, StatusBadge, Timeline } from '@/trade';
+import { ScreenshotStrip } from '@/trade/Screenshots';
+import { DirectionBadge, Levels, OutcomeSummary, StatusBadge, StopPanel, Timeline, TradeTypeBadge } from '@/trade';
 import { useColors } from '@/theme';
 import { space } from '@/theme/tokens';
 import {
@@ -137,6 +138,7 @@ export default function TradeScreen() {
               <T v="title" accessibilityRole="header">
                 {t.symbol}
               </T>
+              <TradeTypeBadge type={t.tradeType} />
               <StatusBadge status={t.status} />
               {t.priority === 'PRIORITY' && (
                 <Badge tone="update" icon="warning">
@@ -176,6 +178,16 @@ export default function TradeScreen() {
                 targets={t.targets}
                 stopLoss={t.stopLoss}
                 originalStopLoss={t.originalStopLoss}
+                hideStop
+              />
+              <StopPanel
+                stopLoss={t.stopLoss}
+                originalStopLoss={t.originalStopLoss}
+                stopUpdatedAt={t.stopUpdatedAt}
+                latestInstruction={t.latestInstruction}
+                precision={t.pricePrecision}
+                quoteCurrency={t.quoteCurrency}
+                events={t.events}
               />
               {t.commentary ? (
                 <T v="small" c="muted">
@@ -188,6 +200,7 @@ export default function TradeScreen() {
               </T>
             </Card>
             {t.outcome && <OutcomeSummary outcome={t.outcome} precision={t.pricePrecision} />}
+            <ScreenshotStrip tradeId={t.id} attachments={t.attachments} />
             <SectionTitle>What has happened</SectionTitle>
             <Card>
               <Timeline events={t.events} />

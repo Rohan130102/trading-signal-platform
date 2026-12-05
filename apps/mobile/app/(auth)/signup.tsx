@@ -325,7 +325,7 @@ function Password({ setupToken }: { setupToken: string }) {
 function Contact({ details, info, onBack }: { details: Checked; info: PublicInfo | undefined; onBack: () => void }) {
   const c = useColors();
   const message = [
-    `Hello, I would like to create a ${info?.serviceName ?? 'SignalDesk'} account.`,
+    `Hello, I would like to create a ${info?.serviceName ?? 'SignalEx'} account.`,
     `Name: ${details.firstName} ${details.lastName}`,
     `Email: ${details.email}`,
     `Mobile: ${details.mobile}`,

@@ -192,7 +192,7 @@ export function EmailSettings({ canEdit, defaultTestTo }: { canEdit: boolean; de
               <Input
                 {...c}
                 value={draft.fromName}
-                placeholder="SignalDesk"
+                placeholder="SignalEx"
                 onChange={(e) => update({ fromName: e.target.value })}
               />
             )}

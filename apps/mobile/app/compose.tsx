@@ -20,6 +20,10 @@ import {
   previewSignalEvent,
   type Priority,
   type TemplateRow,
+  TRADE_TYPE_HINTS,
+  TRADE_TYPE_LABELS,
+  TRADE_TYPES,
+  type TradeType,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -27,8 +31,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DispatchStatus } from '@/admin/parts';
+import { PublishedUploads, ScreenshotPicker } from '@/admin/Screenshots';
 import { api, ApiError } from '@/lib/api';
 import { newKey } from '@/lib/ids';
+import type { PendingShot } from '@/lib/screenshots';
 import { prefs, secure } from '@/lib/storage';
 import { FeedCard, Levels } from '@/trade';
 import { useColors } from '@/theme';
@@ -59,6 +65,8 @@ import {
 interface FormState {
   instrumentId: string;
   direction: Direction | null;
+  /** Scalping, Intraday or Swing: always set, Intraday unless changed. */
+  tradeType: TradeType;
   entryType: EntryType;
   entryLow: string;
   entryHigh: string;
@@ -79,6 +87,7 @@ interface FormState {
 const EMPTY: FormState = {
   instrumentId: '',
   direction: null,
+  tradeType: 'INTRADAY',
   entryType: 'SINGLE',
   entryLow: '',
   entryHigh: '',
@@ -124,6 +133,8 @@ function Compose() {
   const [draftRef, setDraftRef] = useState<{ id: string; version: number } | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [published, setPublished] = useState<AdminTradeDetail | null>(null);
+  /** Chosen screenshots: kept on this screen only, and uploaded after the signal is published. */
+  const [shots, setShots] = useState<PendingShot[]>([]);
   const [cycle, setCycle] = useState(0);
   const [recent, setRecent] = useState<string[]>([]);
   const hydrated = useRef(false);
@@ -214,6 +225,7 @@ function Compose() {
       ...EMPTY,
       instrumentId: d.instrumentId ?? active[0]?.id ?? '',
       direction: d.direction ?? null,
+      tradeType: d.tradeType ?? 'INTRADAY',
       entryType: d.entryType ?? 'SINGLE',
       entryLow: d.entryLow ?? '',
       entryHigh: d.entryHigh ?? '',
@@ -232,6 +244,7 @@ function Compose() {
     () => ({
       instrumentId: form.instrumentId,
       direction: form.direction as Direction,
+      tradeType: form.tradeType,
       entryType: form.entryType,
       entryLow: computed.entry?.low ?? '',
       entryHigh: computed.entry?.high ?? '',
@@ -288,6 +301,7 @@ function Compose() {
       const body: DraftInput = {
         instrumentId: form.instrumentId || null,
         direction: form.direction,
+        tradeType: form.tradeType,
         entryType: form.entryType,
         entryLow: form.entryLow.trim() || null,
         entryHigh: form.entryHigh.trim() || null,
@@ -327,9 +341,10 @@ function Compose() {
             priority: form.priority,
             commentary: form.commentary,
             template: chosenTemplate,
+            tradeType: form.tradeType,
           })
         : null,
-    [chosenTemplate, computed, form.commentary, form.direction, form.priority, spec],
+    [chosenTemplate, computed, form.commentary, form.direction, form.priority, form.tradeType, spec],
   );
 
   const ready = Boolean(spec && form.direction && isSignalReady(computed));
@@ -344,10 +359,11 @@ function Compose() {
     setCycle((n) => n + 1);
     setForm((f) => ({ ...EMPTY, instrumentId: f.instrumentId }));
     setAdvanced(false);
+    setShots([]);
     setTimeout(() => entryInput.current?.focus(), 50);
   };
 
-  if (published) return <Published trade={published} onAnother={another} onDone={() => router.back()} />;
+  if (published) return <Published trade={published} shots={shots} onAnother={another} onDone={() => router.back()} />;
 
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: c.bg }]} edges={['top', 'bottom']}>
@@ -406,6 +422,21 @@ function Compose() {
           <View style={styles.directions}>
             <DirectionButton direction="BUY" on={form.direction === 'BUY'} onPress={() => set('direction', 'BUY')} />
             <DirectionButton direction="SELL" on={form.direction === 'SELL'} onPress={() => set('direction', 'SELL')} />
+          </View>
+          <View style={{ gap: space.xs }}>
+            <Segmented
+              label="Trade type"
+              options={TRADE_TYPES.map((t) => ({
+                value: t,
+                label: TRADE_TYPE_LABELS[t],
+                testID: `trade-type-${t}`,
+              }))}
+              value={form.tradeType}
+              onChange={(value) => set('tradeType', value)}
+            />
+            <T v="small" c="subtle">
+              {TRADE_TYPE_HINTS[form.tradeType]}
+            </T>
           </View>
           <Segmented
             label="Entry type"
@@ -605,6 +636,12 @@ function Compose() {
               </>
             )}
           </Card>
+          <Card style={{ gap: space.sm }}>
+            <T v="label" c="muted" style={{ textTransform: 'uppercase' }}>
+              Chart screenshots
+            </T>
+            <ScreenshotPicker shots={shots} onChange={setShots} />
+          </Card>
           <Pressable
             testID="compose-more"
             accessibilityRole="button"
@@ -708,6 +745,11 @@ function Compose() {
             A published signal is a recommendation, not a confirmed trade. It stays in the record and can only be
             changed by a visible update or correction.
           </T>
+          {shots.length > 0 && (
+            <T v="small" c="muted">
+              {`${shots.length} screenshot${shots.length === 1 ? '' : 's'} upload${shots.length === 1 ? 's' : ''} right after the alert goes out.`}
+            </T>
+          )}
           {duplicate && (
             <Notice tone="update" title="Possible duplicate" icon="copy-outline">
               {duplicate.message}
@@ -748,10 +790,12 @@ function DirectionButton({ direction, on, onPress }: { direction: Direction; on:
 
 function Published({
   trade,
+  shots,
   onAnother,
   onDone,
 }: {
   trade: AdminTradeDetail;
+  shots: PendingShot[];
   onAnother: () => void;
   onDone: () => void;
 }) {
@@ -802,6 +846,11 @@ function Published({
             This shows what was sent, not who saw it. A push service accepting a message does not confirm it arrived.
           </T>
         </Card>
+        {shots.length > 0 && (
+          <Card style={{ alignSelf: 'stretch' }}>
+            <PublishedUploads tradeId={trade.id} initial={shots} />
+          </Card>
+        )}
       </ScrollView>
       <View style={[styles.footer, { borderTopColor: c.line }]}>
         <Button testID="published-another" label="Publish another" variant="primary" large onPress={onAnother} />

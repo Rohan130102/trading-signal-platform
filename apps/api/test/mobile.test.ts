@@ -300,14 +300,14 @@ describe('native push delivery', () => {
     const [entry] = await waitForExpo(token);
     expect(entry?.message).toMatchObject({
       to: token,
-      title: 'New signal: BUY XAU/USD',
+      title: 'INTRADAY · BUY XAU/USD',
       sound: 'default',
       priority: 'high',
       channelId: 'signals',
       ttl: 3600,
       data: { path: `/trades/${trade.id}`, eventId: trade.events[0].id },
     });
-    expect(entry?.message.body).toContain('Stop-loss: 3,120.00');
+    expect(entry?.message.body).toContain('Entry: $3,300.00 | SL: $3,120.00');
   });
 
   it('routes updates and announcements to their own Android channels', async () => {

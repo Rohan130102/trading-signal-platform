@@ -16,12 +16,15 @@ import {
   type TradeDetail,
   type TradeStatus,
   type TradeSummary,
+  type TradeType,
 } from '@signaldesk/domain';
 import { notFound } from '../common/http.js';
 import { Prisma, PrismaService, str } from '../db/prisma.service.js';
 import { AudienceService } from '../feed/audience.service.js';
 import { SettingsService } from '../settings/settings.service.js';
+import { AttachmentsService } from '../attachments/attachments.service.js';
 import { toAdminClosure, toClosureRecord, toFeedEvent, toPublicOutcome, toTradeSummary } from './mappers.js';
+import { TradeExtrasService } from './trade-extras.js';
 
 const WITH_LAST = {
   events: { where: { broadcast: true }, orderBy: { seq: 'desc' as const }, take: 1 },
@@ -33,6 +36,7 @@ export interface HistoryFilter {
   symbol?: string;
   symbols?: string[];
   direction?: Direction;
+  tradeType?: TradeType;
   status?: TradeStatus;
   group?: StatusGroup;
   visibility?: 'ALL' | 'SHOWN' | 'HIDDEN';
@@ -50,6 +54,8 @@ export class TradesQueries {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly audience: AudienceService,
+    private readonly extras: TradeExtrasService,
+    private readonly attachments: AttachmentsService,
   ) {}
 
   async feed(
@@ -102,7 +108,8 @@ export class TradesQueries {
       orderBy: { publishedAt: 'desc' },
       include: WITH_LAST,
     });
-    return rows.map(toTradeSummary);
+    const extras = await this.extras.forTrades(rows.map((r) => r.id));
+    return rows.map((r) => toTradeSummary(r, extras.get(r.id)));
   }
 
   private async historyWhere(
@@ -127,6 +134,7 @@ export class TradesQueries {
       ],
       ...(symbols.length > 0 ? { instrument: { symbol: { in: symbols } } } : {}),
       ...(filter.direction ? { direction: filter.direction } : {}),
+      ...(filter.tradeType ? { tradeType: filter.tradeType } : {}),
       ...(filter.visibility === 'HIDDEN' ? { id: { in: hiddenIds ?? [] } } : {}),
       ...(filter.visibility === 'SHOWN' && (hiddenIds?.length ?? 0) > 0 ? { id: { notIn: hiddenIds } } : {}),
       ...(filter.archived === 'ARCHIVED'
@@ -175,9 +183,10 @@ export class TradesQueries {
       }),
       this.prisma.trade.count({ where }),
     ]);
+    const extras = await this.extras.forTrades(rows.map((r) => r.id));
     return {
       trades: rows.map((r) => ({
-        ...toTradeSummary(r),
+        ...toTradeSummary(r, extras.get(r.id)),
         outcome: toPublicOutcome(r.closures, r.status === 'CLOSED'),
         hidden: hidden.has(r.id),
         archived: r.archive !== null,
@@ -199,11 +208,17 @@ export class TradesQueries {
       where: { tradeId: id, broadcast: true },
       orderBy: { seq: 'asc' },
     });
-    const hidden = (await this.prisma.userHiddenItem.count({ where: { userId, itemType: 'TRADE', itemId: id } })) > 0;
+    const [hiddenCount, extras, attachments] = await Promise.all([
+      this.prisma.userHiddenItem.count({ where: { userId, itemType: 'TRADE', itemId: id } }),
+      this.extras.forTrade(id),
+      this.attachments.listForTrade(id),
+    ]);
+    const hidden = hiddenCount > 0;
     return {
-      ...toTradeSummary(row),
+      ...toTradeSummary(row, extras),
       events: events.map((e) => toFeedEvent(e, row.status)),
       outcome: toPublicOutcome(row.closures, row.status === 'CLOSED'),
+      attachments,
       hidden,
       archived: row.archive !== null,
     };
@@ -228,11 +243,12 @@ export class TradesQueries {
       }),
       this.prisma.trade.count({ where }),
     ]);
+    const extras = await this.extras.forTrades(rows.map((r) => r.id));
     return {
       trades: rows.map((r) => {
         const closures = r.closures.filter((c) => c.supersededByEventId === null);
         return {
-          ...toTradeSummary(r),
+          ...toTradeSummary(r, extras.get(r.id)),
           archivedAt: r.archive?.archivedAt.toISOString() ?? null,
           removedAt: r.removal?.removedAt.toISOString() ?? null,
           aggregate:
@@ -312,11 +328,16 @@ export class TradesQueries {
       orderBy: { seq: 'asc' },
       include: { actor: { select: { name: true } } },
     });
-    const dispatch = await this.dispatchSummaries(events.filter((e) => e.broadcast).map((e) => e.id));
+    const [dispatch, extras, attachments] = await Promise.all([
+      this.dispatchSummaries(events.filter((e) => e.broadcast).map((e) => e.id)),
+      this.extras.forTrade(id),
+      this.attachments.listForTrade(id),
+    ]);
     const current = row.closures.filter((c) => c.supersededByEventId === null);
     const spec = row.instrumentSpec as unknown as { contractMultiplier: string | null; tickSize: string };
     return {
-      ...toTradeSummary(row),
+      ...toTradeSummary(row, extras),
+      attachments,
       events: events.map((e): AdminEvent => ({
         ...toFeedEvent(e, row.status),
         actorName: e.actor?.name ?? null,

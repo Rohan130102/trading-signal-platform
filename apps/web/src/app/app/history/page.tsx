@@ -7,6 +7,7 @@ import {
   TRADE_STATUSES,
   STATUS_LABELS,
   type TradeSummary,
+  type TradeType,
 } from '@signaldesk/domain';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eraser, History as HistoryIcon, Search } from 'lucide-react';
@@ -14,6 +15,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
+import { TradeTypeBadge, TradeTypeFilter } from '@/components/trade-extras';
 import {
   Badge,
   Button,
@@ -37,7 +39,14 @@ interface HistoryResult {
   pageSize: number;
 }
 
-const INITIAL = { q: '', symbol: '', status: '' as TradeStatus | '', from: '', to: '' };
+const INITIAL = {
+  q: '',
+  symbol: '',
+  status: '' as TradeStatus | '',
+  tradeType: '' as TradeType | '',
+  from: '',
+  to: '',
+};
 
 export default function HistoryPage() {
   const [filters, setFilters] = useState(INITIAL);
@@ -173,6 +182,11 @@ export default function HistoryPage() {
           {(c) => <Input {...c} type="date" value={filters.to} onChange={(e) => update({ to: e.target.value })} />}
         </Field>
       </div>
+      <TradeTypeFilter
+        value={filters.tradeType || null}
+        onChange={(v) => update({ tradeType: v ?? '' })}
+        className="-mt-1 mb-4"
+      />
       {history.isPending && <Loading rows={5} label="Loading history" />}
       {history.isError && <ErrorState error={history.error} onRetry={() => void history.refetch()} />}
       {history.isSuccess && history.data.trades.length === 0 && (
@@ -195,6 +209,7 @@ export default function HistoryPage() {
                 >
                   <DirectionBadge direction={t.direction} />
                   <span className="font-semibold">{t.symbol}</span>
+                  <TradeTypeBadge type={t.tradeType} />
                   <StatusBadge status={t.status} />
                   {t.hidden && <Badge>Cleared</Badge>}
                   <span className="num text-[13px] text-muted">

@@ -25,10 +25,11 @@ describe('publishing', () => {
     });
     expect(trade.targets[0]).toMatchObject({ index: 1, price: '3450', status: 'OPEN' });
     const event = trade.events[0];
-    expect(event.title).toBe('New signal: BUY XAU/USD');
-    expect(event.body).toContain('Entry: 3,300.00');
-    expect(event.body).toContain('Target 1: 3,450.00');
-    expect(event.body).toContain('Stop-loss: 3,120.00');
+    // Trades published without a type are intraday, and the alert says so first.
+    expect(trade.tradeType).toBe('INTRADAY');
+    expect(event.title).toBe('INTRADAY · BUY XAU/USD');
+    expect(event.body).toContain('Entry: $3,300.00 | SL: $3,120.00');
+    expect(event.body).toContain('Target 1: $3,450.00');
     expect(event.body).not.toContain('Target 2');
   });
 
@@ -45,7 +46,7 @@ describe('publishing', () => {
     });
     expect(trade.status).toBe('PUBLISHED');
     expect(trade.entryType).toBe('RANGE');
-    expect(trade.events[0].title).toBe('New signal: SELL XAU/USD');
+    expect(trade.events[0].title).toBe('INTRADAY · SELL XAU/USD');
   });
 
   it('a published signal is awaiting entry, never assumed filled', async () => {
@@ -144,9 +145,9 @@ describe('publishing', () => {
     };
     expect((await admin().req('PUT', `/admin/templates/${template.id}`, edit)).status).toBe(200);
     const after = await publish();
-    expect(after.events[0].title).toBe('BUY NOW XAU/USD');
+    expect(after.events[0].title).toBe('INTRADAY · BUY NOW XAU/USD');
     const reread = await admin().get(`/admin/trades/${before.id}`);
-    expect(reread.body.events[0].title).toBe('New signal: BUY XAU/USD');
+    expect(reread.body.events[0].title).toBe('INTRADAY · BUY XAU/USD');
     await admin().req('PUT', `/admin/templates/${template.id}`, { ...edit, title: template.title, favorite: false });
     const bad = await admin().req('PUT', `/admin/templates/${template.id}`, { ...edit, title: '{{secretField}}' });
     expect(bad.status).toBe(422);
@@ -290,7 +291,8 @@ describe('the worked example from the brief', () => {
     expect(trade.originalStopLoss).toBe('3120');
     const event = trade.events[trade.events.length - 1];
     expect(event.type).toBe('STOP_MOVED');
-    expect(event.title).toBe('Move stop-loss to 3,350.00: BUY XAU/USD');
+    expect(event.title).toBe('INTRADAY · SL Updated');
+    expect(event.body).toContain('SL: $3,120.00 → $3,350.00');
     expect(event.payload).toMatchObject({ previousStop: '3120', newStop: '3350' });
     expect(event.actorName).toBe('Root Admin');
     expect(event.tradeId).toBe(trade.id);

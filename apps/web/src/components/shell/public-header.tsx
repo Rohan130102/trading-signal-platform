@@ -68,8 +68,8 @@ export function PublicFooter({
           {supportContact && <span>Contact: {supportContact}</span>}
         </div>
         <p className="mt-4 text-subtle">
-          © {new Date().getFullYear()} {legalEntityName || name || 'SignalDesk'}. Signals only: we never place trades
-          for you.
+          © {new Date().getFullYear()} {legalEntityName || name || 'SignalEx'}. Signals only: we never place trades for
+          you.
         </p>
       </div>
     </footer>

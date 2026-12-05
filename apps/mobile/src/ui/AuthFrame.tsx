@@ -36,12 +36,12 @@ function Glow() {
       <Svg width="100%" height="100%">
         <Defs>
           <RadialGradient id="glow-buy" cx="15%" cy="0%" rx="75%" ry="60%">
-            <Stop offset="0" stopColor={c.buy} stopOpacity={0.2} />
-            <Stop offset="1" stopColor={c.buy} stopOpacity={0} />
+            <Stop offset="0" stopColor={c.gold} stopOpacity={0.2} />
+            <Stop offset="1" stopColor={c.gold} stopOpacity={0} />
           </RadialGradient>
           <RadialGradient id="glow-success" cx="100%" cy="8%" rx="65%" ry="55%">
-            <Stop offset="0" stopColor={c.success} stopOpacity={0.16} />
-            <Stop offset="1" stopColor={c.success} stopOpacity={0} />
+            <Stop offset="0" stopColor={c.gold} stopOpacity={0.07} />
+            <Stop offset="1" stopColor={c.gold} stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Rect width="100%" height="100%" fill="url(#glow-buy)" />
@@ -74,7 +74,7 @@ export function AuthFrame({
 }) {
   const c = useColors();
   const info = usePublicInfo();
-  const name = info.data?.serviceName ?? 'SignalDesk';
+  const name = info.data?.serviceName ?? 'SignalEx';
   return (
     <Screen edges={['top', 'bottom']} keyboard style={styles.page}>
       {!focused && <Glow />}

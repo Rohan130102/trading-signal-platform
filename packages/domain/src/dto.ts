@@ -14,6 +14,8 @@ import type {
 } from './subscription.js';
 import type { EnquiryChannel, EnquiryOutcome, EnquiryStatus } from './support.js';
 import type { TemplateTone } from './templates.js';
+import type { LatestInstruction } from './stop-loss.js';
+import type { TradeType } from './trade-type.js';
 
 /** Response shapes. The API constructs these explicitly; nothing else crosses the boundary. */
 
@@ -72,6 +74,29 @@ export interface TradeSummary {
   lastEventAt: string | null;
   lastEventTitle: string | null;
   updatesCount: number;
+  /** Scalping, intraday or swing. Null for trades published before types existed: nothing is shown. */
+  tradeType: TradeType | null;
+  /** When the stop-loss last changed after publication, or null if it never has. */
+  stopUpdatedAt: string | null;
+  /** The newest instruction in words (trailing or urgent), shown on the card until a newer one replaces it. */
+  latestInstruction: LatestInstruction | null;
+  /** Screenshots attached to the trade. */
+  attachmentCount: number;
+}
+
+/** A screenshot attached to a trade, as everyone allowed to see the trade sees it. */
+export interface TradeAttachmentView {
+  id: string;
+  caption: string | null;
+  width: number;
+  height: number;
+  thumbWidth: number;
+  thumbHeight: number;
+  bytes: number;
+  createdAt: string;
+  /** API paths (under /api/v1) of the image and its thumbnail. Both need the viewer's own session. */
+  url: string;
+  thumbUrl: string;
 }
 
 /** Outcome as a subscriber sees it: movement and basis only, never position or money. */
@@ -87,6 +112,7 @@ export interface PublicOutcome {
 export interface TradeDetail extends TradeSummary {
   events: FeedEvent[];
   outcome: PublicOutcome | null;
+  attachments: TradeAttachmentView[];
   /** This subscriber hid it from their Signals list. */
   hidden?: boolean;
   /** An administrator moved it out of the Signals list. */
@@ -138,6 +164,7 @@ export interface AdminEvent extends FeedEvent {
 
 export interface AdminTradeDetail extends Omit<TradeSummary, never> {
   events: AdminEvent[];
+  attachments: TradeAttachmentView[];
   closures: AdminClosure[];
   aggregate: TradeAggregate | null;
   execution: { basis: string; entryPrice: string; quantity: string | null } | null;
@@ -224,6 +251,8 @@ export interface PublicTradeRecord {
   ref: string | null;
   symbol: string;
   direction: Direction | null;
+  /** Null for trades from before types existed. */
+  tradeType: TradeType | null;
   status: TradeStatus;
   publishedAt: string | null;
   /** When the trade finished: its close, or the last exit. */
@@ -476,6 +505,8 @@ export interface PasswordResetRow {
 export interface AdminInbox {
   newRegistrations: number;
   openPasswordResets: number;
+  /** Feedback nobody has looked at yet. */
+  newFeedback: number;
 }
 
 /** A message to one person about their own account, such as a subscription starting. */

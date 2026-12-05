@@ -205,15 +205,16 @@ export class RegistrationsAdminController {
   }
 
   @Get('inbox')
-  @Summary('Counts for the administrator badges: unseen registrations and open password resets')
+  @Summary('Counts for the administrator badges: unseen registrations, open password resets, new feedback')
   async inbox() {
-    const [newRegistrations, openPasswordResets] = await Promise.all([
+    const [newRegistrations, openPasswordResets, newFeedback] = await Promise.all([
       this.prisma.user.count({
         where: { role: 'SUBSCRIBER', selfRegisteredAt: { not: null }, registrationSeenAt: null },
       }),
       this.prisma.passwordResetRequest.count({ where: { status: 'OPEN' } }),
+      this.prisma.feedback.count({ where: { status: 'NEW' } }),
     ]);
-    return { newRegistrations, openPasswordResets };
+    return { newRegistrations, openPasswordResets, newFeedback };
   }
 
   @Get('password-resets')

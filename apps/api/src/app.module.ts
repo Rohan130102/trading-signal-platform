@@ -7,7 +7,11 @@ import { AppUpdatesController } from './app-updates/app-updates.controller.js';
 import { AppUpdatesService } from './app-updates/app-updates.service.js';
 import { AnnouncementsController } from './announcements/announcements.controller.js';
 import { AnnouncementsService } from './announcements/announcements.service.js';
+import { AdminAttachmentsController, AttachmentsController } from './attachments/attachments.controller.js';
+import { AttachmentsService } from './attachments/attachments.service.js';
 import { AuditService } from './audit/audit.service.js';
+import { AdminFeedbackController, FeedbackController } from './feedback/feedback.controller.js';
+import { FeedbackService } from './feedback/feedback.service.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
 import { RateLimitService } from './auth/rate-limit.service.js';
@@ -51,6 +55,7 @@ import { EventStore } from './trades/event-store.js';
 import { TradesQueries } from './trades/trades.queries.js';
 import { AdminTradesController, SubscriberTradesController } from './trades/trades.controller.js';
 import { TradesService } from './trades/trades.service.js';
+import { TradeExtrasService } from './trades/trade-extras.js';
 
 export const CONTROLLERS = [
   AuthController,
@@ -59,6 +64,10 @@ export const CONTROLLERS = [
   FeedController,
   SubscriberTradesController,
   AdminTradesController,
+  AttachmentsController,
+  AdminAttachmentsController,
+  FeedbackController,
+  AdminFeedbackController,
   TradeArchiveController,
   TradeRemovalController,
   AdminsController,
@@ -93,6 +102,9 @@ const SERVICES = [
   AdminsService,
   TemplatesService,
   TradesService,
+  TradeExtrasService,
+  AttachmentsService,
+  FeedbackService,
   TradesQueries,
   EmailTransport,
   EmailService,

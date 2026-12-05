@@ -97,6 +97,10 @@ const card: Card = {
   lastEventAt: null,
   lastEventTitle: null,
   updatesCount: 6,
+  tradeType: null,
+  stopUpdatedAt: null,
+  latestInstruction: null,
+  attachmentCount: 0,
   recentUpdates: [
     update(9),
     update(8, { type: 'TARGETS_MODIFIED', title: 'Targets changed' }),
@@ -213,7 +217,7 @@ describe('screen protection', () => {
     expect(capture.preventScreenCaptureAsync).toHaveBeenCalledWith('feed');
     expect(screen.getByText('Signals')).toBeTruthy();
     expect(screen.queryByTestId('watermark', { includeHiddenElements: true })).toBeNull();
-    expect(screen.queryAllByText(/jane\.doe|SignalDesk/, { includeHiddenElements: true })).toHaveLength(0);
+    expect(screen.queryAllByText(/jane\.doe|SignalEx/, { includeHiddenElements: true })).toHaveLength(0);
   });
 
   it('blocks capture until the server says otherwise, and not at all when the Master Admin allows it', async () => {
@@ -337,7 +341,7 @@ describe('the first-use tour', () => {
   it('walks through five steps and records completion once', async () => {
     mockParams = {};
     await wrap(<Tour />);
-    expect(screen.getByText('Welcome to SignalDesk')).toBeTruthy();
+    expect(screen.getByText('Welcome to SignalEx')).toBeTruthy();
     for (const title of ['Reading a signal', 'Updates stay with their trade', 'Alerts', 'Your list, your way']) {
       await fireEvent.press(screen.getByTestId('tour-next'));
       expect(screen.getByText(title)).toBeTruthy();
