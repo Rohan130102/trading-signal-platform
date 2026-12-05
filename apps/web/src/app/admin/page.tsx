@@ -207,7 +207,8 @@ export default function AdminDashboard() {
           />
         </dl>
       </Card>
-      <div className="grid gap-4 lg:grid-cols-2">
+      {/* One column on a phone, never wider than the screen: long activity lines are cut off, not allowed to widen it. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="flex flex-col gap-4">
           <TradeList title="Active" trades={d.active} empty="No trades are active." />
           <TradeList title="Awaiting entry" trades={d.awaitingEntry} empty="No signals are waiting for entry." />
