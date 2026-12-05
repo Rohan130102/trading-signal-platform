@@ -398,7 +398,14 @@ export function AdminScreenshots({ tradeId, attachments }: { tradeId: string; at
       {attachments.length > 0 && (
         <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {attachments.map((a, i) => (
-            <li key={a.id} className="overflow-hidden rounded-lg border border-line bg-bg">
+            <li
+              key={a.id}
+              // The caption editor gets the full row on a phone, so the text being typed stays readable.
+              className={clsx(
+                'overflow-hidden rounded-lg border border-line bg-bg',
+                editing?.id === a.id && 'col-span-2 sm:col-span-1',
+              )}
+            >
               <button
                 type="button"
                 onClick={() => setViewing(i)}
@@ -439,18 +446,18 @@ export function AdminScreenshots({ tradeId, attachments }: { tradeId: string; at
                   </p>
                   <button
                     type="button"
-                    aria-label="Edit caption"
+                    aria-label={`Edit the caption of screenshot ${i + 1}`}
                     onClick={() => setEditing({ id: a.id, caption: a.caption ?? '' })}
-                    className="grid size-8 place-items-center rounded text-muted hover:bg-neutral-soft hover:text-text"
+                    className="grid size-8 place-items-center rounded text-muted hover:bg-neutral-soft hover:text-text max-md:size-10"
                   >
                     <Pencil className="size-3.5" aria-hidden />
                   </button>
                   <button
                     type="button"
-                    aria-label="Remove screenshot"
+                    aria-label={`Remove screenshot ${i + 1}`}
                     disabled={busy === a.id}
                     onClick={() => void remove(a)}
-                    className="grid size-8 place-items-center rounded text-muted hover:bg-stop-soft hover:text-stop"
+                    className="grid size-8 place-items-center rounded text-muted hover:bg-stop-soft hover:text-stop max-md:size-10"
                   >
                     <Trash2 className="size-3.5" aria-hidden />
                   </button>

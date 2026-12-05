@@ -316,7 +316,7 @@ export default function AdminTradePage() {
                   <Button
                     key={kind}
                     variant={variant ?? 'secondary'}
-                    className="w-full justify-start whitespace-normal text-left leading-tight max-lg:px-2.5"
+                    className="h-auto! min-h-10 w-full justify-start py-2 text-left leading-tight whitespace-normal! max-md:min-h-11 max-lg:px-2.5"
                     onClick={() => open(kind)}
                   >
                     <Icon className="size-4" aria-hidden />

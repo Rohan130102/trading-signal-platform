@@ -366,7 +366,7 @@ export function ScreenshotViewer({
   return (
     <RadixDialog.Root open={current != null} onOpenChange={(open) => !open && onIndexChange(null)}>
       <RadixDialog.Portal>
-        <RadixDialog.Overlay className="fixed inset-0 z-40 bg-black/95 animate-overlay" />
+        <RadixDialog.Overlay className="fixed inset-0 z-40 bg-black animate-overlay" />
         <RadixDialog.Content
           onKeyDown={onKeyDown}
           className="fixed inset-0 z-50 flex flex-col text-white focus:outline-none"

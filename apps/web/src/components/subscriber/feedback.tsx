@@ -275,18 +275,18 @@ export function FeedbackCard() {
       {items.length > 0 && (
         <ul className="border-t border-line">
           {items.slice(0, 5).map((f) => (
-            <li
-              key={f.id}
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-4 py-2.5 last:border-b-0 sm:px-5"
-            >
-              <span className="text-[13px] font-medium">{FEEDBACK_CATEGORY_LABELS[f.category]}</span>
-              <Badge tone={f.status === 'RESOLVED' ? 'success' : f.status === 'REVIEWED' ? 'buy' : 'neutral'}>
-                {FEEDBACK_STATUS_LABELS[f.status]}
-              </Badge>
-              <span className="min-w-0 flex-1 truncate text-[13px] text-muted">{f.message}</span>
-              <time dateTime={f.createdAt} className="text-xs text-subtle">
-                {formatDateTime(f.createdAt)}
-              </time>
+            // The message has a line of its own, so it stays readable on a phone.
+            <li key={f.id} className="border-b border-line px-4 py-2.5 last:border-b-0 sm:px-5">
+              <div className="flex items-center gap-2">
+                <span className="text-[13px] font-medium">{FEEDBACK_CATEGORY_LABELS[f.category]}</span>
+                <Badge tone={f.status === 'RESOLVED' ? 'success' : f.status === 'REVIEWED' ? 'buy' : 'neutral'}>
+                  {FEEDBACK_STATUS_LABELS[f.status]}
+                </Badge>
+                <time dateTime={f.createdAt} className="ml-auto shrink-0 text-xs text-subtle">
+                  {formatDateTime(f.createdAt)}
+                </time>
+              </div>
+              <p className="mt-0.5 line-clamp-2 text-[13px] text-muted">{f.message}</p>
             </li>
           ))}
         </ul>
