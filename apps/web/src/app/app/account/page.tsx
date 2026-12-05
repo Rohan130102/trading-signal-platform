@@ -18,6 +18,7 @@ import {
   Segmented,
   Switch,
 } from '@/components/ui';
+import { FeedbackCard } from '@/components/subscriber/feedback';
 import { SupportContact } from '@/components/subscriber/status';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime, formatLocalDate } from '@/lib/format';
@@ -30,6 +31,7 @@ interface Preferences {
   pushUpdates: boolean;
   pushClosures: boolean;
   pushAnnouncements: boolean;
+  pushPositional: boolean;
   hidePreview: boolean;
 }
 
@@ -160,6 +162,12 @@ function NotificationsCard() {
               label="Announcements"
               checked={prefs.data.pushAnnouncements}
               onChange={(v) => toggle('pushAnnouncements', v)}
+            />
+            <Switch
+              label="Positional trades"
+              description="New positional trades and their updates. Higher-risk opportunities; participation is optional."
+              checked={prefs.data.pushPositional}
+              onChange={(v) => toggle('pushPositional', v)}
             />
             <Switch
               label="Hide details on the lock screen"
@@ -303,6 +311,7 @@ export default function AccountPage() {
           </div>
         </Card>
         <NotificationsCard />
+        {me.data?.role === 'SUBSCRIBER' && <FeedbackCard />}
         <Card>
           <CardHeader title="Appearance" />
           <div className="px-4 pb-4 sm:px-5">

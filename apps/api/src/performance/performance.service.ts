@@ -9,6 +9,8 @@ import {
   type ReportTrade,
   summarizePerformance,
   type TradeAggregate,
+  type TradeCategory,
+  type TradeType,
 } from '@signaldesk/domain';
 import { env } from '../config/env.js';
 import { Prisma, PrismaService } from '../db/prisma.service.js';
@@ -22,12 +24,17 @@ export interface PerformanceFilter {
   from?: string;
   to?: string;
   symbol?: string;
+  /** Only trades of this type. Trades from before types existed count only when no type is chosen. */
+  tradeType?: TradeType;
+  /** Regular and positional trades are separate records: one category at a time, never combined. */
+  category: TradeCategory;
 }
 
 /**
  * Performance, from the trades themselves. The administrators' dashboard, the subscriber history and the public
  * results all read the same trades and closures, and the figures come from one calculation (`summarizePerformance`).
- * A closed trade appears here the moment it closes: there is no approval step.
+ * A closed trade appears here the moment it closes, whatever its outcome: there is no approval step for any trade.
+ * Trial trades are never counted, anywhere. Regular and positional trades are measured separately.
  */
 @Injectable()
 export class PerformanceService {
@@ -40,7 +47,10 @@ export class PerformanceService {
     const tz = await this.settings.timezone();
     const where: Prisma.TradeWhereInput = {
       status: { not: 'DRAFT' },
+      publishMode: 'LIVE',
+      category: filter.category,
       ...(filter.symbol ? { instrument: { symbol: filter.symbol } } : {}),
+      ...(filter.tradeType ? { tradeType: filter.tradeType } : {}),
       ...(filter.from || filter.to
         ? {
             publishedAt: {
@@ -133,6 +143,8 @@ export class PerformanceService {
         ref: row.ref,
         symbol,
         direction: row.direction,
+        tradeType: row.tradeType ?? null,
+        category: row.category,
         status: row.status,
         publishedAt: row.publishedAt?.toISOString() ?? null,
         finishedAt,

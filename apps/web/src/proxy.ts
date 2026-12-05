@@ -30,7 +30,8 @@ export function proxy(request: NextRequest): NextResponse {
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ''}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    // blob: shows a chosen screenshot before it is uploaded.
+    "img-src 'self' data: blob:",
     "font-src 'self'",
     `connect-src ${connectSources()}${isDev ? ' ws://localhost:3000' : ''}`,
     "worker-src 'self'",

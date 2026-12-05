@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { FeedEvent, PublicOutcome, TradeSummary } from './dto.js';
 import { DIRECTIONS, type Direction } from './signal.js';
 import { LIVE_STATUSES, TERMINAL_STATUSES, type EventCategory, type EventType, type TradeStatus } from './status.js';
+import { parseTradeType, TRADE_CATEGORIES, TRADE_TYPES, type TradeType } from './trade-type.js';
 
 /**
  * The subscriber's Signals list groups every update under its trade, newest activity first. Filters
@@ -41,13 +42,20 @@ export interface SignalFilter {
   symbols: string[];
   direction: Direction | null;
   status: StatusGroup;
+  /** Scalping, intraday or swing. Null or absent means every type, including trades from before types existed. */
+  tradeType?: TradeType | null;
 }
 
-export const EMPTY_SIGNAL_FILTER: SignalFilter = { symbols: [], direction: null, status: 'ALL' };
+export const EMPTY_SIGNAL_FILTER: SignalFilter = { symbols: [], direction: null, status: 'ALL', tradeType: null };
 
 /** How many filters are switched on, for the badge on the filter button. */
 export function countActiveFilters(filter: SignalFilter): number {
-  return (filter.symbols.length > 0 ? 1 : 0) + (filter.direction ? 1 : 0) + (filter.status !== 'ALL' ? 1 : 0);
+  return (
+    (filter.symbols.length > 0 ? 1 : 0) +
+    (filter.direction ? 1 : 0) +
+    (filter.status !== 'ALL' ? 1 : 0) +
+    (filter.tradeType ? 1 : 0)
+  );
 }
 
 const SYMBOL = /^[A-Z0-9/._-]{1,24}$/;
@@ -64,6 +72,7 @@ export function normaliseFilter(value: unknown, knownSymbols?: readonly string[]
     symbols: knownSymbols ? symbols.filter((s) => knownSymbols.includes(s)) : symbols,
     direction: DIRECTIONS.includes(input.direction as Direction) ? (input.direction as Direction) : null,
     status: STATUS_GROUPS.includes(input.status as StatusGroup) ? (input.status as StatusGroup) : 'ALL',
+    tradeType: parseTradeType(input.tradeType),
   };
 }
 
@@ -73,6 +82,7 @@ export function filterToQuery(filter: SignalFilter): Record<string, string | und
     symbols: filter.symbols.length > 0 ? filter.symbols.join(',') : undefined,
     direction: filter.direction ?? undefined,
     status: filter.status === 'ALL' ? undefined : filter.status,
+    tradeType: filter.tradeType ?? undefined,
   };
 }
 
@@ -87,6 +97,9 @@ export const signalsQuerySchema = z.object({
   symbols: symbolList,
   direction: z.enum(DIRECTIONS).optional(),
   status: z.enum(STATUS_GROUPS).default('ALL'),
+  tradeType: z.enum(TRADE_TYPES).optional(),
+  /** Regular or positional only. Left out: both. */
+  category: z.enum(TRADE_CATEGORIES).optional(),
   /** Keyset cursor: the activity position of the last card on the previous page. */
   before: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),

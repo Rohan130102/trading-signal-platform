@@ -1,7 +1,8 @@
 /* eslint-disable no-undef */
 // Service worker. Private data is never cached here: API responses are not touched, so nothing a
 // subscriber loses access to can linger on the device. The only cached file is the offline page.
-const OFFLINE_CACHE = 'sd-offline-v1';
+// Renamed with the SignalEx brand: the old cache (and its old offline page) is deleted on activation.
+const OFFLINE_CACHE = 'signalex-offline-v2';
 const OFFLINE_URL = '/offline.html';
 
 self.addEventListener('install', (event) => {
@@ -34,8 +35,9 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(message.title, {
       body: message.body,
       tag: message.tag,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
+      // Versioned like every brand image (see src/lib/brand.ts), so a new logo is never served from an old copy.
+      icon: '/icon-192.png?v=sx2',
+      badge: '/icon-192.png?v=sx2',
       data: { url: message.url },
       requireInteraction: Boolean(message.urgent),
       renotify: false,

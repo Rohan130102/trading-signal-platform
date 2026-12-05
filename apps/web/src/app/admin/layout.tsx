@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   LogOut,
   Megaphone,
+  MessageSquareHeart,
   Menu,
   Plus,
   ScrollText,
@@ -42,6 +43,7 @@ const PRIMARY = [
 const SECONDARY = [
   { href: '/admin/registrations', label: 'New Registrations', icon: UserPlus, badge: 'newRegistrations' as const },
   { href: '/admin/password-resets', label: 'Password Resets', icon: KeyRound, badge: 'openPasswordResets' as const },
+  { href: '/admin/feedback', label: 'Feedback', icon: MessageSquareHeart, badge: 'newFeedback' as const },
   { href: '/admin/notifications', label: 'Delivery health', icon: Bell },
   { href: '/admin/instruments', label: 'Instruments', icon: CandlestickChart },
   { href: '/admin/templates', label: 'Templates', icon: FileText },
@@ -67,7 +69,8 @@ function Shell({ children, name, master }: { children: ReactNode; name: string; 
     queryFn: () => api.get<AdminInbox>('/admin/inbox'),
     refetchInterval: 30_000,
   });
-  const waiting = (inbox.data?.newRegistrations ?? 0) + (inbox.data?.openPasswordResets ?? 0);
+  const waiting =
+    (inbox.data?.newRegistrations ?? 0) + (inbox.data?.openPasswordResets ?? 0) + (inbox.data?.newFeedback ?? 0);
   const link = (item: (typeof PRIMARY)[number] & { exact?: boolean; badge?: keyof AdminInbox }) => {
     const Icon = item.icon;
     const count = item.badge ? (inbox.data?.[item.badge] ?? 0) : 0;

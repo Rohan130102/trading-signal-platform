@@ -7,8 +7,7 @@ import {
   defaultTargetPoints,
   DomainError,
   type DraftInput,
-  entryLabel,
-  formatPrice,
+  type EventPayload,
   type InstrumentSpec,
   isUpcomingSignal,
   type NewClosure,
@@ -21,8 +20,13 @@ import {
   type TemplateKind,
   type TradeCommand,
   type TargetState,
+  type TradeCategory,
+  type PublishMode,
   validateEntryAndTargets,
   validateSignalLevels,
+  entryMoneyLabel,
+  moneyLabel,
+  withAlertPrefix,
 } from '@signaldesk/domain';
 import type { z } from 'zod';
 import { AppError, notFound } from '../common/http.js';
@@ -99,6 +103,8 @@ export class TradesService {
         entryHigh: entry.high,
         status: { in: ['PUBLISHED', 'ACTIVE', 'PARTIALLY_CLOSED'] },
         publishedAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
+        // A test never blocks a real signal, and the other way round.
+        publishMode: fields.publishMode,
       },
       select: { id: true, ref: true, publishedAt: true },
     });
@@ -136,6 +142,16 @@ export class TradesService {
       }
     }
 
+    if (input.basedOnTrialId) {
+      const trial = await this.prisma.trade.findUnique({
+        where: { id: input.basedOnTrialId },
+        select: { publishMode: true },
+      });
+      if (trial?.publishMode !== 'TRIAL' || input.publishMode !== 'LIVE') {
+        throw new AppError(422, 'VALIDATION', 'Only a trial can be published for real, and only as a new live trade.');
+      }
+    }
+
     const platform = await this.settings.platform();
     const now = new Date();
     const upcoming = isUpcomingSignal(input);
@@ -164,10 +180,12 @@ export class TradesService {
         const template = upcoming
           ? await this.templates.resolve('UPCOMING_TRADE', tx)
           : await this.chooseSignalTemplate(tx, input);
-        const [{ next } = { next: 0n }] = await tx.$queryRaw<
-          { next: bigint }[]
-        >`SELECT nextval('trade_ref_seq') AS next`;
-        const ref = `T-${String(next).padStart(4, '0')}`;
+        // Trials are numbered on their own, so the numbers subscribers see have no gaps.
+        const trial = input.publishMode === 'TRIAL';
+        const [{ next } = { next: 0n }] = trial
+          ? await tx.$queryRaw<{ next: bigint }[]>`SELECT nextval('trial_trade_ref_seq') AS next`
+          : await tx.$queryRaw<{ next: bigint }[]>`SELECT nextval('trade_ref_seq') AS next`;
+        const ref = `${trial ? 'TT' : 'T'}-${String(next).padStart(4, '0')}`;
         const targetState: TargetState[] = targets.map((price, i) => ({
           index: i + 1,
           price,
@@ -188,6 +206,9 @@ export class TradesService {
           stopLoss,
           targets: targetState as unknown as Prisma.InputJsonValue,
           priority: input.priority,
+          tradeType: input.tradeType,
+          category: input.category,
+          publishMode: input.publishMode,
           commentary: input.commentary || null,
           templateId: template.id,
           usedDefaultLevels,
@@ -221,12 +242,12 @@ export class TradesService {
           ref,
           instrument: spec.symbol,
           direction: input.direction,
-          entry: entryLabel(spec, entry),
-          stop: stopLoss === null ? null : formatPrice(spec, stopLoss),
-          target1: targets[0] ? formatPrice(spec, targets[0]) : null,
-          target2: targets[1] ? formatPrice(spec, targets[1]) : null,
-          target3: targets[2] ? formatPrice(spec, targets[2]) : null,
-          targets: targets.map((t) => formatPrice(spec, t)).join(', '),
+          entry: entryMoneyLabel(spec, entry),
+          stop: stopLoss === null ? null : moneyLabel(spec, stopLoss),
+          target1: targets[0] ? moneyLabel(spec, targets[0]) : null,
+          target2: targets[1] ? moneyLabel(spec, targets[1]) : null,
+          target3: targets[2] ? moneyLabel(spec, targets[2]) : null,
+          targets: targets.map((t) => moneyLabel(spec, t)).join(', '),
           comment: input.commentary || null,
         };
         const rendered = this.templates.render(template, context);
@@ -237,7 +258,7 @@ export class TradesService {
           broadcast: true,
           priority: input.priority,
           tone: template.tone,
-          title: rendered.title,
+          title: withAlertPrefix(rendered.title, input),
           body: rendered.body,
           templateId: template.id,
           actorId: actor.id,
@@ -251,6 +272,8 @@ export class TradesService {
             entryLow: entry.low,
             entryHigh: entry.high,
             priority: input.priority,
+            tradeType: input.tradeType,
+            ...tradeMarks(input),
             comment: input.commentary || null,
             after: {
               status: 'PUBLISHED',
@@ -276,6 +299,11 @@ export class TradesService {
               stopLoss,
               usedDefaultLevels,
               upcoming,
+              tradeType: input.tradeType,
+              category: input.category,
+              publishMode: input.publishMode,
+              priority: input.priority,
+              basedOnTrialId: input.basedOnTrialId ?? null,
               startedAs: active ? 'ACTIVE' : 'AWAITING_ENTRY',
               entryExpiresAt: entryExpiresAt?.toISOString() ?? null,
             },
@@ -342,9 +370,9 @@ export class TradesService {
         broadcast: false,
         priority: row.priority,
         tone: template?.tone ?? 'NEUTRAL',
-        title: rendered.title,
+        title: withAlertPrefix(rendered.title, row),
         body: rendered.body,
-        payload: event.payload,
+        payload: { ...event.payload, ...tradeMarks(row) },
         templateId: template?.id ?? null,
         actorId: actor.id,
         idempotencyKey: `${publishKey}:activate${i === 0 ? '' : `:${i}`}`,
@@ -425,9 +453,12 @@ export class TradesService {
             broadcast: event.broadcast,
             priority: event.type === 'URGENT_INSTRUCTION' ? 'PRIORITY' : row.priority,
             tone: template?.tone ?? 'NEUTRAL',
-            title: rendered.title,
+            // Every alert about a typed trade says its type first, from the type as it stands after this change.
+            title: event.broadcast
+              ? withAlertPrefix(rendered.title, { ...row, tradeType: decision.next.tradeType })
+              : rendered.title,
             body: rendered.body,
-            payload: event.payload,
+            payload: { ...event.payload, ...tradeMarks(row) },
             templateId: template?.id ?? null,
             actorId: actor.id,
             idempotencyKey: i === 0 ? command.idempotencyKey : `${command.idempotencyKey}:${i}`,
@@ -467,6 +498,9 @@ export class TradesService {
             executionQuantity: next.execution?.quantity ?? null,
             activatedAt: next.activatedAt ? new Date(next.activatedAt) : null,
             closedAt: next.closedAt ? new Date(next.closedAt) : null,
+            tradeType: next.tradeType ?? null,
+            // A trade that is no longer waiting for its entry cannot expire.
+            ...(state.status === 'PUBLISHED' && next.status !== 'PUBLISHED' ? { entryExpiresAt: null } : {}),
           },
         });
         await this.audit.record(
@@ -482,6 +516,9 @@ export class TradesService {
               version: next.version,
               before: snapshot(state),
               after: snapshot(next),
+              ...(state.tradeType !== next.tradeType
+                ? { tradeTypeFrom: state.tradeType ?? null, tradeTypeTo: next.tradeType ?? null }
+                : {}),
             } as unknown as Prisma.InputJsonValue,
             requestId: actor.requestId,
           },
@@ -623,4 +660,15 @@ export class TradesService {
     }
     return expired;
   }
+}
+
+/**
+ * Events of a positional or a trial trade say so, so an alert or a card can be labelled without another lookup.
+ * Regular live trades add nothing: their events read exactly as before.
+ */
+function tradeMarks(trade: { category: TradeCategory; publishMode: PublishMode }): Partial<EventPayload> {
+  return {
+    ...(trade.category === 'POSITIONAL' ? { tradeCategory: trade.category } : {}),
+    ...(trade.publishMode === 'TRIAL' ? { trial: true as const } : {}),
+  };
 }

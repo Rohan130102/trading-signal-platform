@@ -27,9 +27,9 @@ describe('upcoming range trades', () => {
       targets: [],
     });
     const published = trade.events[0];
-    expect(published.title).toBe('Upcoming trade: BUY XAU/USD');
+    expect(published.title).toBe('INTRADAY · Upcoming trade: BUY XAU/USD');
     expect(published.body).toBe(
-      `Entry zone: ${low.toLocaleString('en-US')}.00 to ${(low + 20).toLocaleString('en-US')}.00\nAwaiting activation`,
+      `Entry zone: $${low.toLocaleString('en-US')}.00 to $${(low + 20).toLocaleString('en-US')}.00\nAwaiting activation`,
     );
     expect(published.body).not.toMatch(/Target|Stop/);
 
@@ -89,10 +89,12 @@ describe('upcoming range trades', () => {
     expect(active.targets.map((t: { price: string }) => t.price)).toEqual([String(low + 160)]);
     expect(active.events.map((e: { type: string }) => e.type)).toEqual(['SIGNAL_PUBLISHED', 'ENTRY_ACTIVATED']);
     const activation = active.events[1];
-    expect(activation.title).toBe('Trade active: BUY XAU/USD');
-    expect(activation.body).toContain(`Entry: ${(low + 10).toLocaleString('en-US')}.00`);
-    expect(activation.body).toContain(`Target 1: ${(low + 160).toLocaleString('en-US')}.00`);
-    expect(activation.body).toContain(`Stop-loss: ${(low - 170).toLocaleString('en-US')}.00`);
+    expect(activation.title).toBe('INTRADAY · Entry Activated');
+    expect(activation.body).toContain('BUY XAU/USD');
+    expect(activation.body).toContain(
+      `Entry: $${(low + 10).toLocaleString('en-US')}.00 | SL: $${(low - 170).toLocaleString('en-US')}.00`,
+    );
+    expect(activation.body).toContain(`Target 1: $${(low + 160).toLocaleString('en-US')}.00`);
     expect(active.events[0].payload.entryLow).toBe(String(low));
 
     // A second activation is refused; the version check also stops a stale one.

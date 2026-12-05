@@ -36,6 +36,7 @@ import {
   ToggleRow,
   useToast,
 } from '@/ui';
+import { FeedbackSection } from './Feedback';
 
 export function SubscriptionCard() {
   const me = useMe();
@@ -97,6 +98,11 @@ const PREFERENCES: { key: keyof NotificationPreferences; label: string; hint?: s
   { key: 'pushUpdates', label: 'Stop-loss, target and profit updates' },
   { key: 'pushClosures', label: 'Trade closures' },
   { key: 'pushAnnouncements', label: 'Announcements' },
+  {
+    key: 'pushPositional',
+    label: 'Positional trades',
+    hint: 'New positional trades and their updates. Higher-risk; participation is optional.',
+  },
   {
     key: 'hidePreview',
     label: 'Hide details on the lock screen',
@@ -361,7 +367,7 @@ function FeedbackSettings() {
   useEffect(() => onHapticsChange(setOn), []);
   return (
     <>
-      <SectionTitle>Feedback</SectionTitle>
+      <SectionTitle>Haptics</SectionTitle>
       <Card padded={false} style={{ paddingHorizontal: space.lg }}>
         <ToggleRow
           testID="haptics-toggle"
@@ -432,6 +438,7 @@ export function AccountSections() {
       <NotificationSettings />
       <AppearanceSettings />
       <FeedbackSettings />
+      {me.role === 'SUBSCRIBER' && <FeedbackSection />}
       {me.role === 'SUBSCRIBER' && <ThisPhone />}
       <SectionTitle>Security</SectionTitle>
       <Card padded={false} style={{ paddingHorizontal: space.lg }}>

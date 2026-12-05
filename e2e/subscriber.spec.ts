@@ -46,10 +46,11 @@ test('complete subscriber journey', async ({ page }) => {
     const active = await actViaApi(api, trade, 'ACTIVATE');
     await expect(page.getByText(/This trade is active/)).toBeVisible();
     await actViaApi(api, active, 'MOVE_STOP', { price: String(entry - 50), comment: 'Reducing risk.' });
-    await expect(page.getByText('Stop-loss (now)')).toBeVisible();
-    await expect(page.getByText(fmt(entry - 50), { exact: true }).first()).toBeVisible();
-    await expect(page.getByText(`was`).first()).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Move stop-loss to/ })).toBeVisible();
+    const stop = page.getByRole('region', { name: 'Current stop-loss' });
+    await expect(stop.getByText(`$${fmt(entry - 50)}`, { exact: true })).toBeVisible();
+    await expect(stop.getByText('Original', { exact: true })).toBeVisible();
+    await expect(stop.getByText(`$${fmt(entry - 180)}`, { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /SL Updated/ })).toBeVisible();
     await expect(page.getByText('Reducing risk.')).toBeVisible();
     // The subscriber sees who moved nothing and no position information.
     await expect(page.getByText(/Owner Admin/)).toHaveCount(0);
@@ -62,7 +63,7 @@ test('complete subscriber journey', async ({ page }) => {
       .click();
     const update = page
       .getByRole('link', { name: new RegExp(`Open trade ${trade.ref}`) })
-      .filter({ hasText: 'Stop-loss' })
+      .filter({ hasText: 'SL updated' })
       .first();
     await expect(update.getByText(`Update to ${trade.ref}`)).toBeVisible();
     await expect(update.getByText('changed to', { exact: false }).or(update.getByText(fmt(entry - 50)))).toBeVisible();

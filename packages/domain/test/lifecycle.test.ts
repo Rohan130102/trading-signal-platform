@@ -192,7 +192,7 @@ describe('stop-loss changes', () => {
       wording: 'DETAILED',
     });
     expect(detailed.events[0]?.templateKind).toBe('STOP_TRAILED');
-    expect(detailed.events[0]?.templateContext.trail).toBe('50 pts from 3,400.00');
+    expect(detailed.events[0]?.templateContext.trail).toBe('50 pts from $3,400.00');
     expect(
       code(() =>
         run(tradeState({ stopLoss: '3380' }), { action: 'TRAIL_STOP', referencePrice: '3400', trailPoints: '50' }),
@@ -225,7 +225,8 @@ describe('stop-loss changes', () => {
     const d = run(tradeState(), { action: 'TRAIL_STOP', referencePrice: '3400', trailPoints: '50' });
     const template = defaultTemplate('STOP_TRAILED_GENERAL');
     const body = renderTemplateText(template.body, d.events[0]?.templateContext ?? {});
-    expect(body).toMatch(/^Trail the stop-loss on trade T-\d+ to 3,350\.00\.$/);
+    expect(body).toBe('BUY XAU/USD\nSL: $3,120.00 → $3,350.00');
+    expect(body).not.toContain('pts');
   });
 });
 
@@ -865,8 +866,9 @@ describe('event integrity', () => {
     const e = d.events[0];
     const title = renderTemplateText(defaultTemplate('STOP_MOVED').title, e?.templateContext ?? {});
     const body = renderTemplateText(defaultTemplate('STOP_MOVED').body, e?.templateContext ?? {});
-    expect(title).toBe('Move stop-loss to 3,350.00: BUY XAU/USD');
-    expect(body).toContain('moved from 3,120.00 to 3,350.00');
+    expect(title).toBe('SL Updated');
+    expect(body).toContain('SL: $3,120.00 → $3,350.00');
+    expect(body).toContain('BUY XAU/USD');
     expect(body).toContain('Lock in gains');
   });
 });
@@ -950,9 +952,8 @@ describe('upcoming range trades', () => {
     ]);
     expect(d.events[0]?.payload).toMatchObject({ finalEntry: '3305', activatedStop: '3250' });
     const text = renderTemplateText(defaultTemplate('ENTRY_ACTIVATED').body, d.events[0]!.templateContext);
-    expect(text).toContain('Entry: 3,305.00');
-    expect(text).toContain('Target 1: 3,400.00');
-    expect(text).toContain('Stop-loss: 3,250.00');
+    expect(text).toContain('Entry: $3,305.00 | SL: $3,250.00');
+    expect(text).toContain('Target 1: $3,400.00');
     // Replaying the event reproduces the stored trade.
     expect(evolve(upcoming(), 'ENTRY_ACTIVATED', d.events[0]!.payload, NOW.toISOString())).toMatchObject({
       stopLoss: '3250',

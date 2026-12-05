@@ -114,7 +114,12 @@ function App() {
           <Stack.Screen name="welcome" options={{ headerShown: false, animation: 'fade' }} />
           <Stack.Screen name="admin/registrations" options={{ title: 'New Registrations' }} />
           <Stack.Screen name="admin/password-resets" options={{ title: 'Password Resets' }} />
+          <Stack.Screen name="admin/feedback" options={{ title: 'Feedback' }} />
           <Stack.Screen name="compose" options={{ presentation: 'fullScreenModal', headerShown: false }} />
+          <Stack.Screen
+            name="shots"
+            options={{ presentation: 'fullScreenModal', headerShown: false, animation: 'fade' }}
+          />
           <Stack.Screen name="disclosures" options={{ title: 'Risk and privacy' }} />
           <Stack.Screen name="about" options={{ title: 'About us' }} />
           <Stack.Screen name="trades/[id]" options={{ title: '' }} />

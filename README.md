@@ -1,4 +1,4 @@
-# SignalDesk
+# SignalEx
 
 A platform for broadcasting structured trading signals to paying subscribers, with every later change to a trade delivered live and kept in a permanent history.
 

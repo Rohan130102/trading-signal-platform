@@ -16,7 +16,22 @@ const config: NextConfig = {
     return [{ source: '/api/v1/:path*', destination: `${apiOrigin}/api/v1/:path*` }];
   },
   async headers() {
+    // Brand images and the manifest are always checked with the server before use, so a changed logo reaches
+    // every browser on its next visit. Their URLs also carry a version (src/lib/brand.ts).
+    const brand = [
+      '/manifest.webmanifest',
+      '/icon-192.png',
+      '/icon-512.png',
+      '/icon-maskable-512.png',
+      '/apple-touch-icon.png',
+      '/logo-mark.png',
+      '/logo-full.png',
+    ];
     return [
+      ...brand.map((source) => ({
+        source,
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=0, must-revalidate' }],
+      })),
       {
         source: '/sw.js',
         headers: [

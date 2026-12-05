@@ -22,6 +22,17 @@ import {
   ENTRY_WINDOW_CHOICES,
   entryWindowLabel,
   type PlatformSettings,
+  TRADE_TYPE_HINTS,
+  TRADE_TYPE_LABELS,
+  TRADE_TYPES,
+  type TradeType,
+  type DecimalString,
+  fillTargetOffsets,
+  type PublishMode,
+  targetOffset,
+  targetOffsets,
+  targetsForEntry,
+  type TradeCategory,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
@@ -31,7 +42,10 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DispatchStatus } from '@/components/admin/dispatch';
+import { TradeFlags } from '@/components/admin/trade-flags';
+import { ScreenshotPicker, UploadQueue, useScreenshotQueue } from '@/components/admin/trade-screenshots';
 import { FeedCard } from '@/components/trade';
+import { TrialBadge } from '@/components/trade-extras';
 import {
   Button,
   buttonClass,
@@ -49,7 +63,6 @@ import {
   Segmented,
   Select,
   Skeleton,
-  Switch,
   Textarea,
 } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
@@ -72,6 +85,8 @@ interface TemplateRow {
 interface FormState {
   instrumentId: string;
   direction: Direction | null;
+  /** Required: every new trade is scalping, intraday or swing. */
+  tradeType: TradeType;
   entryType: EntryType;
   entryLow: string;
   entryHigh: string;
@@ -88,11 +103,23 @@ interface FormState {
   /** DEFAULT: the platform window. NONE: no limit. CUSTOM: the time in `deadline`. Otherwise minutes. */
   window: string;
   deadline: string;
+  /** Regular or positional ("Big Moves"). Independent of the trade type and of priority. */
+  category: TradeCategory;
+  /** TRIAL: seen and alerted to administrators only, never counted. Fixed for good once published. */
+  publishMode: PublishMode;
+  /**
+   * Each manual target's distance from a single entry price (target − entry), kept as the reference so the targets
+   * follow when the entry changes. Recorded when a target is typed, and never re-derived from a moved target.
+   */
+  offsets: (DecimalString | null)[];
+  /** Publishing a tested trial for real: the new live trade records where it came from. */
+  basedOn: { id: string; ref: string } | null;
 }
 
 const EMPTY: FormState = {
   instrumentId: '',
   direction: null,
+  tradeType: 'INTRADAY',
   entryType: 'SINGLE',
   entryLow: '',
   entryHigh: '',
@@ -106,7 +133,16 @@ const EMPTY: FormState = {
   startAs: 'DEFAULT',
   window: 'DEFAULT',
   deadline: '',
+  category: 'REGULAR',
+  publishMode: 'LIVE',
+  offsets: [null, null, null],
+  basedOn: null,
 };
+
+/** Targets follow the entry only for a single entry price with levels typed by hand. */
+function followsEntry(f: FormState): boolean {
+  return f.custom && f.entryType === 'SINGLE';
+}
 
 const STORAGE_KEY = 'sd-composer';
 const RECENT_KEY = 'sd-recent-instruments';
@@ -155,9 +191,13 @@ function Composer() {
   const [mode, setMode] = useState<'quick' | 'advanced'>('quick');
   const [draftRef, setDraftRef] = useState<{ id: string; version: number } | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
+  /** Publishing a trial for real is never one tap: this box is ticked on purpose first. */
+  const [confirmLive, setConfirmLive] = useState(false);
   const [published, setPublished] = useState<AdminTradeDetail | null>(null);
   const [cycle, setCycle] = useState(0);
   const [recent, setRecent] = useState<string[]>([]);
+  /** Chosen before publishing; uploaded straight after it, never before. */
+  const [shots, setShots] = useState<{ id: string; file: File; previewUrl: string; caption: string }[]>([]);
   const hydrated = useRef(false);
   const entryInput = useRef<HTMLInputElement>(null);
 
@@ -181,6 +221,8 @@ function Composer() {
     hydrated.current = true;
     const recentIds = readStorage<string[]>('local', RECENT_KEY) ?? [];
     setRecent(recentIds);
+    // Publishing a trial for real is filled in from the trial below, never from work in progress.
+    if (params.get('from')) return;
     // Reusing an earlier trade carries only its instrument and direction. Prices are always fresh.
     const reuse = active.find((i) => i.symbol === params.get('symbol'));
     if (reuse) {
@@ -216,10 +258,78 @@ function Composer() {
     if (hydrated.current) writeStorage('session', STORAGE_KEY, { form, draftRef });
   }, [draftRef, form]);
 
+  // "Publish for real" on a trial: the same setup as a new live trade with its own reference. The trial stays a
+  // trial; nothing about it changes.
+  const fromId = params.get('from');
+  const source = useQuery({
+    queryKey: ['admin', 'trade', fromId],
+    queryFn: () => api.get<AdminTradeDetail>(`/admin/trades/${fromId}`),
+    enabled: Boolean(fromId),
+  });
+  const sourceApplied = useRef<string | null>(null);
+  useEffect(() => {
+    const t = source.data;
+    if (!t || !instruments.data || sourceApplied.current === t.id || t.publishMode !== 'TRIAL') return;
+    sourceApplied.current = t.id;
+    const instrument = active.find((i) => i.symbol === t.symbol);
+    const targets = [...t.targets.map((x) => x.originalPrice ?? x.price), '', '', ''].slice(0, 3) as [
+      string,
+      string,
+      string,
+    ];
+    const upcoming = t.originalStopLoss === null;
+    setDraftRef(null);
+    setForm({
+      ...EMPTY,
+      instrumentId: instrument?.id ?? active[0]?.id ?? '',
+      direction: t.direction,
+      tradeType: t.tradeType ?? 'INTRADAY',
+      entryType: t.entryType,
+      entryLow: t.entryLow,
+      entryHigh: t.entryType === 'RANGE' ? t.entryHigh : '',
+      custom: !upcoming,
+      levelsLater: upcoming,
+      targets,
+      stopLoss: t.originalStopLoss ?? '',
+      offsets: t.entryType === 'SINGLE' ? targetOffsets(t.entryLow, targets) : [null, null, null],
+      priority: t.priority,
+      category: t.category,
+      commentary: t.commentary ?? '',
+      basedOn: { id: t.id, ref: t.ref },
+    });
+    if (!upcoming) setMode('advanced');
+  }, [active, instruments.data, source.data]);
+
   const set = useCallback(
     <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value })),
     [],
   );
+
+  /**
+   * The entry as typed. Targets typed by hand keep their distance from it, so they move with it: entry 100 with
+   * targets 130, 160 and 200, changed to 110, gives 140, 170 and 210. The stop-loss stays where it was put.
+   */
+  const setEntry = useCallback((value: string) => {
+    setForm((f) =>
+      followsEntry(f)
+        ? { ...f, entryLow: value, targets: targetsForEntry(value, f.targets, f.offsets) as FormState['targets'] }
+        : { ...f, entryLow: value },
+    );
+  }, []);
+  /** Once the entry is settled, targets typed before it get their distance from it. */
+  const settleEntry = useCallback(() => {
+    setForm((f) => (followsEntry(f) ? { ...f, offsets: fillTargetOffsets(f.entryLow, f.targets, f.offsets) } : f));
+  }, []);
+  /** A target typed by hand: its distance from the entry is measured again from what was typed. */
+  const setTarget = useCallback((i: number, value: string) => {
+    setForm((f) => {
+      const targets = [...f.targets] as FormState['targets'];
+      targets[i] = value;
+      const offsets = [...f.offsets];
+      offsets[i] = f.entryType === 'SINGLE' ? targetOffset(f.entryLow, value) : null;
+      return { ...f, targets, offsets };
+    });
+  }, []);
 
   const loadDraft = useCallback(
     (row: DraftRow) => {
@@ -229,6 +339,7 @@ function Composer() {
         ...EMPTY,
         instrumentId: d.instrumentId ?? active[0]?.id ?? '',
         direction: d.direction ?? null,
+        tradeType: d.tradeType ?? 'INTRADAY',
         entryType: d.entryType ?? 'SINGLE',
         entryLow: d.entryLow ?? '',
         entryHigh: d.entryHigh ?? '',
@@ -238,6 +349,9 @@ function Composer() {
         priority: d.priority ?? 'NORMAL',
         templateId: d.templateId ?? '',
         commentary: d.commentary ?? '',
+        category: d.category ?? 'REGULAR',
+        publishMode: d.publishMode ?? 'LIVE',
+        offsets: (d.entryType ?? 'SINGLE') === 'SINGLE' ? targetOffsets(d.entryLow ?? '', targets) : [null, null, null],
       });
       setDraftRef({ id: row.id, version: row.version });
       if ((d.targets?.length ?? 0) > 0 || d.commentary || d.templateId) setMode('advanced');
@@ -257,17 +371,22 @@ function Composer() {
     () => ({
       instrumentId: form.instrumentId,
       direction: form.direction as Direction,
+      tradeType: form.tradeType,
       entryType: form.entryType,
       entryLow: computed.entry?.low ?? '',
       entryHigh: computed.entry?.high ?? '',
       targets: computed.targets,
       stopLoss: computed.upcoming ? undefined : computed.stopLoss,
       priority: form.priority,
+      category: form.category,
+      publishMode: form.basedOn ? ('LIVE' as const) : form.publishMode,
+      basedOnTrialId: form.basedOn?.id,
       templateId: computed.upcoming ? null : form.templateId || null,
       commentary: form.commentary.trim() || undefined,
     }),
     [form, computed],
   );
+  const trial = fields.publishMode === 'TRIAL';
   const defaultMode = platform.data?.signalStartMode ?? 'AWAITING_ENTRY';
   const defaultWindow = platform.data?.entryExpiryMinutesDefault ?? 0;
   const startsActive =
@@ -320,12 +439,15 @@ function Composer() {
       const body: DraftInput = {
         instrumentId: form.instrumentId || null,
         direction: form.direction,
+        tradeType: form.tradeType,
         entryType: form.entryType,
         entryLow: form.entryLow.trim() || null,
         entryHigh: form.entryHigh.trim() || null,
         targets: form.custom ? form.targets.map((t) => t.trim()).filter(Boolean) : [],
         stopLoss: form.custom ? form.stopLoss.trim() || null : null,
         priority: form.priority,
+        category: form.category,
+        publishMode: form.basedOn ? 'LIVE' : form.publishMode,
         templateId: form.templateId || null,
         commentary: form.commentary.trim() || undefined,
       };
@@ -354,6 +476,7 @@ function Composer() {
   const reset = useCallback(() => {
     setPublished(null);
     setDraftRef(null);
+    setShots([]);
     publish.reset();
     setCycle((c) => c + 1);
     setForm((f) => ({ ...EMPTY, instrumentId: f.instrumentId }));
@@ -421,9 +544,22 @@ function Composer() {
             priority: form.priority,
             commentary: form.commentary,
             template: chosenTemplate,
+            tradeType: form.tradeType,
+            category: form.category,
+            publishMode: fields.publishMode,
           })
         : null,
-    [chosenTemplate, computed, form.commentary, form.direction, form.priority, spec],
+    [
+      chosenTemplate,
+      computed,
+      fields.publishMode,
+      form.category,
+      form.commentary,
+      form.direction,
+      form.priority,
+      form.tradeType,
+      spec,
+    ],
   );
 
   if (instruments.isPending) return <Loading rows={2} label="Loading the composer" />;
@@ -437,7 +573,7 @@ function Composer() {
     );
   }
 
-  if (published) return <Published trade={published} onAnother={reset} />;
+  if (published) return <Published trade={published} shots={shots} onAnother={reset} />;
 
   const duplicate =
     publish.error instanceof ApiError && publish.error.code === 'DUPLICATE_SIGNAL' ? publish.error : null;
@@ -498,6 +634,20 @@ function Composer() {
               </button>
             </span>
           ))}
+        </div>
+      )}
+      {form.basedOn && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-surface px-4 py-3 text-sm"
+        >
+          <span className="min-w-0 flex-1">
+            Publishing trial <span className="num font-semibold">{form.basedOn.ref}</span> for real, as a new live trade
+            with its own reference. Check every price first. The trial stays a trial.
+          </span>
+          <Button size="sm" variant="ghost" onClick={reset}>
+            Start afresh instead
+          </Button>
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
@@ -564,6 +714,38 @@ function Composer() {
             />
 
             <div>
+              <div className="mb-1.5 flex items-baseline justify-between gap-3">
+                <span className="text-[13px] font-medium text-muted">Trade type</span>
+                <span className="text-xs text-subtle">{TRADE_TYPE_HINTS[form.tradeType]}</span>
+              </div>
+              <Segmented
+                label="Trade type"
+                value={form.tradeType}
+                onChange={(v) => set('tradeType', v)}
+                options={TRADE_TYPES.map((t) => ({
+                  value: t,
+                  label: TRADE_TYPE_LABELS[t],
+                  activeClassName: clsx(
+                    'bg-surface font-semibold ring-1',
+                    t === 'SCALPING' && 'text-scalping ring-scalping/50',
+                    t === 'INTRADAY' && 'text-intraday ring-intraday/50',
+                    t === 'SWING' && 'text-swing ring-swing/50',
+                  ),
+                }))}
+              />
+            </div>
+
+            <TradeFlags
+              category={form.category}
+              priority={form.priority}
+              publishMode={fields.publishMode}
+              onCategory={(v) => set('category', v)}
+              onPriority={(v) => set('priority', v)}
+              onPublishMode={(v) => set('publishMode', v)}
+              trialLocked={Boolean(form.basedOn)}
+            />
+
+            <div>
               <div className="mb-1.5 flex items-center justify-between gap-3">
                 <span className="text-[13px] font-medium text-muted" id="entry-type-label">
                   Entry
@@ -571,7 +753,13 @@ function Composer() {
                 <Segmented
                   label="Entry type"
                   value={form.entryType}
-                  onChange={(v) => set('entryType', v)}
+                  onChange={(v) =>
+                    setForm((f) => ({
+                      ...f,
+                      entryType: v,
+                      offsets: v === 'SINGLE' ? targetOffsets(f.entryLow, f.targets) : f.offsets,
+                    }))
+                  }
                   className="w-44"
                   options={[
                     { value: 'SINGLE', label: 'Price' },
@@ -594,7 +782,8 @@ function Composer() {
                       autoComplete="off"
                       placeholder={spec ? `e.g. ${Number(1).toFixed(spec.pricePrecision).replace('1', '3300')}` : ''}
                       value={form.entryLow}
-                      onChange={(e) => set('entryLow', e.target.value)}
+                      onChange={(e) => setEntry(e.target.value)}
+                      onBlur={settleEntry}
                     />
                   )}
                 </Field>
@@ -640,10 +829,15 @@ function Composer() {
                           ...f,
                           custom: true,
                           targets: [a, b, c],
+                          offsets: targetOffsets(f.entryLow, [a, b, c]),
                           stopLoss: computed.auto?.stopLoss ?? '',
                         }));
                       } else {
-                        setForm((f) => ({ ...f, custom: !f.custom }));
+                        setForm((f) => ({
+                          ...f,
+                          custom: !f.custom,
+                          offsets: f.custom ? f.offsets : targetOffsets(f.entryLow, f.targets),
+                        }));
                       }
                     }}
                   >
@@ -671,7 +865,7 @@ function Composer() {
                   Subscribers see an upcoming trade with this entry zone. Enter the final entry, targets and stop-loss
                   when you activate it.
                 </p>
-              ) : !form.direction || !computed.entry ? (
+              ) : !form.custom && (!form.direction || !computed.entry) ? (
                 <p className="text-sm text-muted">Choose a direction and enter a price, and the levels appear here.</p>
               ) : form.custom ? (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -683,11 +877,7 @@ function Composer() {
                           className="num"
                           inputMode="decimal"
                           value={form.targets[i]}
-                          onChange={(e) => {
-                            const next = [...form.targets] as FormState['targets'];
-                            next[i] = e.target.value;
-                            set('targets', next);
-                          }}
+                          onChange={(e) => setTarget(i, e.target.value)}
                         />
                       )}
                     </Field>
@@ -807,16 +997,12 @@ function Composer() {
             )}
           </Card>
 
+          <Card className="p-4 sm:p-5">
+            <ScreenshotPicker shots={shots} onChange={setShots} />
+          </Card>
+
           {mode === 'advanced' && (
             <Card className="flex flex-col gap-4 p-4 sm:p-5">
-              <div className="rounded-lg border border-line px-3">
-                <Switch
-                  label="Priority"
-                  description="Means time-critical: louder alerts for subscribers. It says nothing about how likely the trade is to work."
-                  checked={form.priority === 'PRIORITY'}
-                  onChange={(v) => set('priority', v ? 'PRIORITY' : 'NORMAL')}
-                />
-              </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Template">
                   {(c) => (
@@ -846,7 +1032,10 @@ function Composer() {
             </Card>
           )}
 
-          <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom)+8px)] z-20 flex items-center gap-2 lg:bottom-3">
+          <div
+            data-sticky-actions
+            className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom)+8px)] z-20 flex items-center gap-2 lg:bottom-3"
+          >
             <Button type="submit" variant="primary" size="lg" disabled={!canReview} className="flex-1 shadow-float">
               Review and publish <Kbd>Enter</Kbd>
             </Button>
@@ -915,10 +1104,25 @@ function Composer() {
         open={reviewOpen}
         onOpenChange={(open) => {
           setReviewOpen(open);
-          if (!open) publish.reset();
+          if (!open) {
+            publish.reset();
+            setConfirmLive(false);
+          }
         }}
-        title="Publish this signal?"
-        description="It goes to every active subscriber straight away. Later changes are shown as updates; a published signal cannot be edited silently."
+        title={
+          trial
+            ? 'Publish this trial?'
+            : form.basedOn
+              ? `Publish ${form.basedOn.ref} for real?`
+              : 'Publish this signal?'
+        }
+        description={
+          trial
+            ? 'Only administrators see it and get its alerts, marked TRIAL. Run it like any trade; it never counts in results and can never become a live trade.'
+            : form.basedOn
+              ? `This publishes a new live trade, with its own reference, to every active subscriber straight away. ${form.basedOn.ref} stays a trial.`
+              : 'It goes to every active subscriber straight away. Later changes are shown as updates; a published signal cannot be edited silently.'
+        }
       >
         <div className="flex flex-col gap-4">
           {previewEvent && <FeedCard event={previewEvent} />}
@@ -945,14 +1149,38 @@ function Composer() {
           ) : (
             <FormError error={publish.error} />
           )}
+          {shots.length > 0 && (
+            <p className="text-[13px] text-muted">
+              {shots.length === 1 ? 'The screenshot uploads' : `The ${shots.length} screenshots upload`} after the alert
+              goes out, so they never delay it.
+            </p>
+          )}
+          {form.basedOn && (
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line p-3 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 accent-current"
+                checked={confirmLive}
+                onChange={(e) => setConfirmLive(e.target.checked)}
+              />
+              <span>I mean to send this to every active subscriber as a new live trade.</span>
+            </label>
+          )}
           <Button
-            autoFocus
+            autoFocus={!form.basedOn}
             variant="primary"
             size="lg"
             loading={publish.isPending}
+            disabled={Boolean(form.basedOn) && !confirmLive}
             onClick={() => publish.mutate(duplicate !== null)}
           >
-            {duplicate ? 'Publish anyway' : 'Publish now'}
+            {duplicate
+              ? 'Publish anyway'
+              : trial
+                ? 'Publish trial'
+                : form.basedOn
+                  ? 'Publish live trade'
+                  : 'Publish now'}
           </Button>
         </div>
       </Dialog>
@@ -960,7 +1188,19 @@ function Composer() {
   );
 }
 
-function Published({ trade, onAnother }: { trade: AdminTradeDetail; onAnother: () => void }) {
+function Published({
+  trade,
+  shots,
+  onAnother,
+}: {
+  trade: AdminTradeDetail;
+  shots: { id: string; file: File; previewUrl: string; caption: string }[];
+  onAnother: () => void;
+}) {
+  const queue = useScreenshotQueue(
+    trade.id,
+    shots.map((s) => ({ ...s, status: 'waiting' as const, progress: 0 })),
+  );
   const live = useQuery({
     queryKey: ['admin', 'trade', trade.id],
     queryFn: () => api.get<AdminTradeDetail>(`/admin/trades/${trade.id}`),
@@ -975,17 +1215,20 @@ function Published({ trade, onAnother }: { trade: AdminTradeDetail; onAnother: (
     <div className="mx-auto max-w-xl pt-6">
       <div role="status">
         <CheckCircle2 className="size-9 text-success" aria-hidden />
-        <h1 className="mt-3 text-[22px] font-semibold tracking-tight">
+        <h1 className="mt-3 flex flex-wrap items-center gap-2 text-[22px] font-semibold tracking-tight">
           Published as <span className="num">{live.data.ref}</span>
+          <TrialBadge trial={live.data.publishMode === 'TRIAL'} />
         </h1>
         <p className="mt-1 text-sm text-muted">
-          {live.data.status === 'PUBLISHED' && live.data.stopLoss === null
-            ? 'Subscribers see it as an upcoming trade. Activate it from the trade page with its final entry, targets and stop-loss.'
-            : live.data.status === 'PUBLISHED'
-              ? live.data.entryExpiresAt
-                ? `It is in every active subscriber’s feed, awaiting entry. If it is not activated by ${formatDateTime(live.data.entryExpiresAt)}, it is cancelled automatically.`
-                : 'It is in every active subscriber’s feed, awaiting entry. Activate it from the trade page when the entry is reached.'
-              : 'It is now in every active subscriber’s feed, and the trade is active straight away.'}
+          {live.data.publishMode === 'TRIAL'
+            ? 'A trial: only administrators see it and get its alerts. Run it like any trade from the trade page. It never counts in results.'
+            : live.data.status === 'PUBLISHED' && live.data.stopLoss === null
+              ? 'Subscribers see it as an upcoming trade. Activate it from the trade page with its final entry, targets and stop-loss.'
+              : live.data.status === 'PUBLISHED'
+                ? live.data.entryExpiresAt
+                  ? `It is in every active subscriber’s feed, awaiting entry. If it is not activated by ${formatDateTime(live.data.entryExpiresAt)}, it is cancelled automatically.`
+                  : 'It is in every active subscriber’s feed, awaiting entry. Activate it from the trade page when the entry is reached.'
+                : 'It is now in every active subscriber’s feed, and the trade is active straight away.'}
         </p>
       </div>
       <Card className="mt-4 p-4">
@@ -999,6 +1242,12 @@ function Published({ trade, onAnother }: { trade: AdminTradeDetail; onAnother: (
           </p>
         </div>
       </Card>
+      {queue.shots.length > 0 && (
+        <Card className="mt-4 p-4">
+          <p className="mb-2 text-sm font-semibold">Screenshots</p>
+          <UploadQueue shots={queue.shots} onRetry={queue.retry} onDismiss={queue.dismiss} />
+        </Card>
+      )}
       <div className="mt-4 flex flex-wrap gap-2">
         <Link href={`/admin/trades/${trade.id}`} className={buttonClass('primary', 'lg')}>
           <ExternalLink className="size-4" aria-hidden /> Open trade

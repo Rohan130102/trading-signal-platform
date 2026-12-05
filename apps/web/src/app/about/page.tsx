@@ -2,7 +2,7 @@ import type { PublicPerformanceResponse } from '@signaldesk/domain';
 import { BellRing, CircleCheck, Clock, Hourglass, Lock, ScrollText, ShieldAlert, Sparkles } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { PerformanceExplorer } from '@/components/public/performance-explorer';
+import { PerformanceTabs } from '@/components/public/performance-explorer';
 import { PublicFooter, PublicHeader } from '@/components/shell/public-header';
 import { buttonClass } from '@/components/styles';
 import { getPublicInfo } from '@/lib/public-info';
@@ -140,10 +140,13 @@ export default async function AboutPage() {
           {results ? (
             <>
               <p className="mt-1 max-w-3xl text-sm text-muted">
-                Every signal published, measured from its entry. Past results do not indicate future results.
+                Every signal published, measured from its entry. Each trade appears here by itself when it finishes,
+                whatever the outcome; signals cancelled or expired before entry are listed but not measured. These
+                figures describe the signals, not any subscriber&rsquo;s returns: fills, timing, position size and costs
+                differ from person to person. Past results do not indicate future results.
               </p>
               <div className="mt-5">
-                <PerformanceExplorer initial={results} />
+                <PerformanceTabs initial={results} />
               </div>
             </>
           ) : (

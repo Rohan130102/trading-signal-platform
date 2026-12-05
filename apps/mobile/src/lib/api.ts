@@ -93,8 +93,79 @@ export const api = {
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body: unknown = {}) => request<T>('POST', path, body),
   put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
+  patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
   delete: <T>(path: string, body?: unknown) => request<T>('DELETE', path, body),
 };
+
+/**
+ * An image the API serves only to a signed-in viewer (trade and feedback screenshots), as an Image source: the
+ * session goes in the request header, never in the address.
+ */
+export function apiImageSource(path: string): { uri: string; headers?: Record<string, string> } {
+  return {
+    uri: `${API.origin ?? ''}/api/v1${path}`,
+    headers: token ? { authorization: `Bearer ${token}` } : undefined,
+  };
+}
+
+/** A picture chosen on this phone, ready to send. */
+export interface LocalImage {
+  uri: string;
+  mimeType: string;
+}
+
+/**
+ * Sends one image as the body of a PUT, with upload progress. The id is in the path, chosen before the first
+ * try, so a retry after a lost answer stores it once. Errors carry the server's own message.
+ */
+export async function uploadImage<T>(
+  path: string,
+  image: LocalImage,
+  options: { headers?: Record<string, string>; onProgress?: (fraction: number) => void } = {},
+): Promise<T> {
+  if (!API.origin) throw new ApiError(0, 'NOT_CONFIGURED', API.problem ?? 'No server address is set.');
+  let blob: Blob;
+  try {
+    blob = await (await fetch(image.uri)).blob();
+  } catch {
+    throw new ApiError(0, 'UNREADABLE', 'That image could not be read on this phone. Choose it again.');
+  }
+  const sentWith = token;
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', `${API.origin}/api/v1${path}`);
+    xhr.setRequestHeader('content-type', image.mimeType);
+    xhr.setRequestHeader('accept', 'application/json');
+    if (sentWith) xhr.setRequestHeader('authorization', `Bearer ${sentWith}`);
+    for (const [name, value] of Object.entries(options.headers ?? {})) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) options.onProgress?.(e.loaded / e.total);
+    };
+    xhr.onload = () => {
+      let parsed: { error?: { code?: string; message?: string } } | null = null;
+      try {
+        parsed = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        // A proxy error page is not JSON.
+      }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(parsed as T);
+      if (xhr.status === 401 && sentWith && sentWith === token) onSessionEnded?.();
+      reject(
+        new ApiError(
+          xhr.status,
+          parsed?.error?.code ?? 'ERROR',
+          parsed?.error?.message ??
+            (xhr.status >= 500 ? 'The server is unavailable right now. Please try again shortly.' : 'Upload failed.'),
+        ),
+      );
+    };
+    xhr.onerror = () =>
+      reject(new ApiError(0, 'NETWORK', 'Could not reach the server. Check your connection and retry.'));
+    xhr.ontimeout = () => reject(new ApiError(0, 'TIMEOUT', 'The upload took too long. Retry.'));
+    xhr.timeout = 120_000;
+    xhr.send(blob);
+  });
+}
 
 export function queryString(params: Record<string, string | number | undefined | null | false>): string {
   const parts: string[] = [];

@@ -29,6 +29,7 @@ import {
   type TradeStatus,
 } from './status.js';
 import type { TemplateContext, TemplateKind } from './templates.js';
+import { currencySymbol, TRADE_TYPE_LABELS, type TradeCategory, type TradeType } from './trade-type.js';
 
 export class DomainError extends Error {
   constructor(
@@ -88,6 +89,8 @@ export interface TradeState {
   execution: ExecutionState | null;
   /** When the signal was published. Optional so that older callers need not supply it. */
   publishedAt?: string | null;
+  /** Scalping, intraday or swing. Null for trades published before types existed; never guessed. */
+  tradeType?: TradeType | null;
   activatedAt: string | null;
   closedAt: string | null;
   closures: ClosureState[];
@@ -113,6 +116,11 @@ export interface EventPayload {
   entryLow?: DecimalString;
   entryHigh?: DecimalString;
   priority?: Priority;
+  tradeType?: TradeType | null;
+  /** Present on events of positional trades, so an alert can be labelled without another lookup. */
+  tradeCategory?: TradeCategory;
+  /** Present on events of trial trades, which only administrators ever see. */
+  trial?: true;
   // STOP_MOVED
   previousStop?: DecimalString;
   newStop?: DecimalString;
@@ -140,9 +148,11 @@ export interface EventPayload {
   reason?: CloseReason;
   basis?: CalculationBasis;
   movementPoints?: DecimalString | null;
-  // URGENT_INSTRUCTION / ANNOUNCEMENT
+  // URGENT_INSTRUCTION / TRAIL_INSTRUCTION / ANNOUNCEMENT
   title?: string;
   message?: string;
+  /** TRAIL_INSTRUCTION: which ready-made instruction was chosen, or CUSTOM. */
+  instruction?: string;
   announcementId?: string;
   category?: string;
   // CORRECTION
@@ -156,6 +166,10 @@ export interface EventPayload {
   correctedActivatedAt?: string;
   /** Set when recording the actual entry re-measured the exits on a new basis. */
   correctedBasis?: CalculationBasis;
+  /** The trade type after a correction. */
+  correctedTradeType?: TradeType;
+  /** The trade type before a correction; null when it had none. */
+  previousTradeType?: TradeType | null;
   correctedClosureId?: string;
 }
 
@@ -273,6 +287,7 @@ export function evolve(state: TradeState, type: EventType, payload: EventPayload
         next.targets = next.targets.map((t, i) => ({ ...t, price: prices[i] ?? t.price }));
       }
       if (payload.correctedActivatedAt) next.activatedAt = payload.correctedActivatedAt;
+      if (payload.correctedTradeType) next.tradeType = payload.correctedTradeType;
       if (payload.correctedBasis) next.closureBasis = payload.correctedBasis;
       if (payload.correctedTargets) {
         const hit = next.targets.filter((t) => t.status === 'HIT');
@@ -289,6 +304,7 @@ export function evolve(state: TradeState, type: EventType, payload: EventPayload
       }
       break;
     case 'URGENT_INSTRUCTION':
+    case 'TRAIL_INSTRUCTION':
     case 'ANNOUNCEMENT':
       break;
   }
@@ -329,6 +345,21 @@ export function entryLabel(spec: InstrumentSpec, entry: EntryLevels): string {
     : formatPrice(spec, entry.low);
 }
 
+/** A price as alerts write it: with the currency symbol when the currency has one, such as ₹105.00. */
+export function moneyLabel(
+  spec: Pick<InstrumentSpec, 'pricePrecision' | 'quoteCurrency'>,
+  value: DecimalString | Dec,
+): string {
+  return `${currencySymbol(spec.quoteCurrency)}${formatPrice(spec, value)}`;
+}
+
+/** The entry as alerts write it. */
+export function entryMoneyLabel(spec: InstrumentSpec, entry: EntryLevels): string {
+  return entry.type === 'RANGE'
+    ? `${moneyLabel(spec, entry.low)} to ${moneyLabel(spec, entry.high)}`
+    : moneyLabel(spec, entry.low);
+}
+
 export function fractionLabel(fraction: DecimalString): string {
   return `${toDec(fraction).times(100).toDecimalPlaces(2).toFixed()}%`;
 }
@@ -339,14 +370,14 @@ function baseContext(s: TradeState): TemplateContext {
     ref: s.ref,
     instrument: s.spec.symbol,
     direction: s.direction,
-    entry: entryLabel(s.spec, s.entry),
-    stop: s.stopLoss === null ? null : formatPrice(s.spec, s.stopLoss),
-    target1: openOrAll[0] ? formatPrice(s.spec, openOrAll[0].price) : null,
-    target2: openOrAll[1] ? formatPrice(s.spec, openOrAll[1].price) : null,
-    target3: openOrAll[2] ? formatPrice(s.spec, openOrAll[2].price) : null,
+    entry: entryMoneyLabel(s.spec, s.entry),
+    stop: s.stopLoss === null ? null : moneyLabel(s.spec, s.stopLoss),
+    target1: openOrAll[0] ? moneyLabel(s.spec, openOrAll[0].price) : null,
+    target2: openOrAll[1] ? moneyLabel(s.spec, openOrAll[1].price) : null,
+    target3: openOrAll[2] ? moneyLabel(s.spec, openOrAll[2].price) : null,
     targets: s.targets
       .filter((t) => t.status === 'OPEN')
-      .map((t) => formatPrice(s.spec, t.price))
+      .map((t) => moneyLabel(s.spec, t.price))
       .join(', '),
   };
 }
@@ -664,7 +695,7 @@ export function decide(s: TradeState, command: TradeCommand, now: Date): Decisio
         'STOP_MOVED',
         { previousStop: stopOf(s), newStop: price, stopKind: 'MANUAL' },
         {
-          previousStop: formatPrice(s.spec, stopOf(s)),
+          previousStop: moneyLabel(s.spec, stopOf(s)),
         },
       );
       break;
@@ -678,13 +709,20 @@ export function decide(s: TradeState, command: TradeCommand, now: Date): Decisio
       const price = canon(entry);
       if (toDec(price).equals(toDec(stopOf(s)))) fail('NO_CHANGE', 'The stop-loss is already at breakeven.');
       assertStopConsistent(s, price);
+      // After a trail the stop can already be past the entry: going back to it would give profit back.
+      if (isWorse(s.direction, toDec(price), toDec(stopOf(s))) && !command.allowWiden) {
+        fail(
+          'WIDENS_RISK',
+          'The stop-loss is already better than the entry. Moving it back increases risk. Confirm to continue.',
+        );
+      }
       emit(
         'STOP_MOVED',
         true,
         'STOP_MOVED',
         { previousStop: stopOf(s), newStop: price, stopKind: 'BREAKEVEN' },
         {
-          previousStop: formatPrice(s.spec, stopOf(s)),
+          previousStop: moneyLabel(s.spec, stopOf(s)),
         },
       );
       break;
@@ -732,9 +770,9 @@ export function decide(s: TradeState, command: TradeCommand, now: Date): Decisio
           ...(reference !== null ? { referencePrice: canon(reference) } : {}),
         },
         {
-          previousStop: formatPrice(s.spec, stopOf(s)),
+          previousStop: moneyLabel(s.spec, stopOf(s)),
           ...(detailed && reference !== null && command.trailPoints !== undefined
-            ? { trail: `${formatPoints(command.trailPoints)} pts from ${formatPrice(s.spec, reference)}` }
+            ? { trail: `${formatPoints(command.trailPoints)} pts from ${moneyLabel(s.spec, reference)}` }
             : {}),
         },
       );
@@ -751,7 +789,7 @@ export function decide(s: TradeState, command: TradeCommand, now: Date): Decisio
         { targetIndex: target.index, targetPrice: target.price },
         {
           targetIndex: String(target.index),
-          targetPrice: formatPrice(s.spec, target.price),
+          targetPrice: moneyLabel(s.spec, target.price),
         },
       );
       break;
@@ -833,7 +871,7 @@ export function decide(s: TradeState, command: TradeCommand, now: Date): Decisio
           movementPoints: closure.points,
         },
         {
-          exit: formatPrice(s.spec, closure.exitPrice),
+          exit: moneyLabel(s.spec, closure.exitPrice),
           portion: fractionLabel(closure.fraction),
           remaining: fractionLabel(canon(after)),
           movement: movementText(outcome.basis, closure.points),
@@ -890,13 +928,23 @@ export function decide(s: TradeState, command: TradeCommand, now: Date): Decisio
           movementPoints: closure.points,
         },
         {
-          exit: formatPrice(s.spec, closure.exitPrice),
+          exit: moneyLabel(s.spec, closure.exitPrice),
           reason: CLOSE_REASON_LABELS[command.reason],
           movement: movementText(outcome.basis, closure.points),
         },
       );
       break;
     }
+    case 'TRAIL_INSTRUCTION':
+      // Guidance only: the stop-loss on record does not change, and nothing here touches anyone's orders.
+      emit(
+        'TRAIL_INSTRUCTION',
+        true,
+        'TRAIL_INSTRUCTION',
+        { message: command.message, instruction: command.preset ?? 'CUSTOM' },
+        { message: command.message },
+      );
+      break;
     case 'URGENT':
       emit(
         'URGENT_INSTRUCTION',
@@ -1161,6 +1209,16 @@ export function decide(s: TradeState, command: TradeCommand, now: Date): Decisio
           });
         }
         closures.push({ ...fresh, supersedesClosureId: original.id });
+      }
+
+      if (command.tradeType !== undefined && command.tradeType !== (s.tradeType ?? null)) {
+        changes.push({
+          field: 'Trade type',
+          from: s.tradeType ? TRADE_TYPE_LABELS[s.tradeType] : null,
+          to: TRADE_TYPE_LABELS[command.tradeType],
+        });
+        specifics.correctedTradeType = command.tradeType;
+        specifics.previousTradeType = s.tradeType ?? null;
       }
 
       if (changes.length === 0) fail('NO_CHANGE', 'Nothing in this correction differs from the current record.');

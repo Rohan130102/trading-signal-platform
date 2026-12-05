@@ -1,4 +1,5 @@
 import type { EventCategory, EventType, Priority } from './status.js';
+import { isTimeSensitiveType, type TradeType } from './trade-type.js';
 
 /**
  * Android notification channels. The app creates them and the server names one per message, so a
@@ -20,7 +21,9 @@ export function androidChannelFor(category: EventCategory, priority: Priority): 
 /** Events that change what a subscriber holding the trade should do: a new signal, the stop, the exit. */
 const ACTIONABLE: readonly EventType[] = [
   'SIGNAL_PUBLISHED',
+  'ENTRY_ACTIVATED',
   'STOP_MOVED',
+  'TRAIL_INSTRUCTION',
   'TRADE_CLOSED',
   'TRADE_CANCELLED',
   'URGENT_INSTRUCTION',
@@ -45,15 +48,21 @@ const QUIET_ANNOUNCEMENTS: readonly string[] = ['EDUCATIONAL'];
 /**
  * How a notification should present, from what happened. One table for the worker, tested on its own.
  * Actionable events and priority messages are time-sensitive; routine updates and ordinary announcements
- * alert normally; learning notes arrive quietly (no sound, no screen wake).
+ * alert normally; learning notes arrive quietly (no sound, no screen wake). Every update on a scalping trade
+ * is asked to arrive promptly, because those trades move in minutes. That only changes delivery priority:
+ * the channel stays the one the person can silence, and their own settings still decide.
  */
 export function pushPresentation(
   type: EventType,
   category: EventCategory,
   priority: Priority,
   announcementCategory?: string | null,
+  tradeType?: TradeType | null,
 ): PushPresentation {
-  const actionable = ACTIONABLE.includes(type) || priority === 'PRIORITY';
+  const actionable =
+    ACTIONABLE.includes(type) ||
+    priority === 'PRIORITY' ||
+    (category !== 'ANNOUNCEMENT' && isTimeSensitiveType(tradeType));
   const quiet = category === 'ANNOUNCEMENT' && QUIET_ANNOUNCEMENTS.includes(announcementCategory ?? '');
   return {
     androidChannel: androidChannelFor(category, priority),

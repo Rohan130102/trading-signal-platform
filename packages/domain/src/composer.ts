@@ -1,7 +1,7 @@
 import { canon, type Dec, type DecimalString, isDecimalLiteral, toDec } from './decimal.js';
 import type { AdminTradeDetail, FeedEvent } from './dto.js';
-import { formatPrice, type InstrumentSpec, type Issue, pointsToPriceDistance } from './instrument.js';
-import { entryLabel } from './lifecycle.js';
+import { type InstrumentSpec, type Issue, pointsToPriceDistance } from './instrument.js';
+import { entryMoneyLabel, moneyLabel } from './lifecycle.js';
 import { type CalculationBasis, type ClosureResult, computeClosureResult } from './pnl.js';
 import {
   type CalculatedLevels,
@@ -18,6 +18,7 @@ import {
 } from './signal.js';
 import type { Priority } from './status.js';
 import { renderTemplateText, type TemplateKind } from './templates.js';
+import { type PublishMode, type TradeCategory, type TradeType, withAlertPrefix } from './trade-type.js';
 
 /**
  * What an administrator sees before anything is sent. Every client uses this, so the web and the phone
@@ -140,8 +141,13 @@ export function previewSignalEvent(input: {
   priority: Priority;
   commentary: string;
   template: { title: string; body: string } | undefined;
+  /** Shown first in the alert, as the server writes it. */
+  tradeType?: TradeType | null;
+  category?: TradeCategory;
+  publishMode?: PublishMode;
 }): FeedEvent | null {
   const { spec, direction, composed, priority, template } = input;
+  const tradeType = input.tradeType ?? null;
   if (!composed.entry || composed.issues.length > 0 || (!composed.upcoming && composed.targets.length === 0)) {
     return null;
   }
@@ -150,11 +156,13 @@ export function previewSignalEvent(input: {
     ref: 'T-NEW',
     instrument: spec.symbol,
     direction,
-    entry: entryLabel(spec, composed.entry),
-    stop: composed.upcoming ? null : formatPrice(spec, composed.stopLoss),
-    target1: composed.targets[0] ? formatPrice(spec, composed.targets[0]) : null,
-    target2: composed.targets[1] ? formatPrice(spec, composed.targets[1]) : null,
-    target3: composed.targets[2] ? formatPrice(spec, composed.targets[2]) : null,
+    // The same wording the server publishes: currency symbol and all.
+    entry: entryMoneyLabel(spec, composed.entry),
+    stop: composed.upcoming ? null : moneyLabel(spec, composed.stopLoss),
+    target1: composed.targets[0] ? moneyLabel(spec, composed.targets[0]) : null,
+    target2: composed.targets[1] ? moneyLabel(spec, composed.targets[1]) : null,
+    target3: composed.targets[2] ? moneyLabel(spec, composed.targets[2]) : null,
+    targets: composed.targets.map((t) => moneyLabel(spec, t)).join(', '),
     comment,
   };
   return {
@@ -166,7 +174,13 @@ export function previewSignalEvent(input: {
     category: 'NEW_SIGNAL',
     tone: direction === 'BUY' ? 'BUY' : 'SELL',
     priority,
-    title: template ? renderTemplateText(template.title, context) : '',
+    title: template
+      ? withAlertPrefix(renderTemplateText(template.title, context), {
+          tradeType,
+          category: input.category,
+          publishMode: input.publishMode,
+        })
+      : '',
     body: template ? renderTemplateText(template.body, context) : '',
     tradeStatus: 'PUBLISHED',
     createdAt: new Date().toISOString(),
@@ -178,6 +192,9 @@ export function previewSignalEvent(input: {
       entryType: composed.entry.type,
       entryLow: composed.entry.low,
       entryHigh: composed.entry.high,
+      tradeType,
+      ...(input.category === 'POSITIONAL' ? { tradeCategory: input.category } : {}),
+      ...(input.publishMode === 'TRIAL' ? { trial: true as const } : {}),
       comment,
       after: {
         status: 'PUBLISHED',
@@ -295,4 +312,84 @@ export function previewCorrectedExit(input: {
     fees: null,
     pointSize: input.trade.pointSize,
   }).points;
+}
+
+/* ---------- Targets that follow a manual entry ---------- */
+
+/** Decimals as typed, trailing zeros included: "110.50" has 2. */
+function typedDecimals(value: string): number {
+  const dot = value.indexOf('.');
+  return dot === -1 ? 0 : value.length - dot - 1;
+}
+
+/**
+ * A target's signed distance from a single entry price (target − entry): positive above the entry, negative below,
+ * so BUY and SELL work the same way. Null until both are plain numbers.
+ */
+export function targetOffset(entry: string, target: string): DecimalString | null {
+  const e = entry.trim();
+  const t = target.trim();
+  if (!isDecimalLiteral(e) || !isDecimalLiteral(t)) return null;
+  return toDec(t).minus(toDec(e)).toFixed();
+}
+
+/** The distance of every target from the entry, for a form whose levels were just filled in. */
+export function targetOffsets(entry: string, targets: readonly string[]): (DecimalString | null)[] {
+  return targets.map((t) => targetOffset(entry, t));
+}
+
+/**
+ * The targets once the entry reads `entry`: each target with a known distance becomes entry + distance. The
+ * distances are the reference, kept from when each target was set, so changing the entry again and again never
+ * drifts: nothing is re-derived from an earlier result, and the sum is exact. Targets without a distance stay as
+ * typed. While the entry is not a plain number yet (empty, "-", "110."), the targets stay as they are.
+ */
+export function targetsForEntry(
+  entry: string,
+  targets: readonly string[],
+  offsets: readonly (DecimalString | null)[],
+): string[] {
+  const e = entry.trim();
+  if (!isDecimalLiteral(e)) return [...targets];
+  const base = toDec(e);
+  return targets.map((target, i) => {
+    const offset = offsets[i];
+    if (offset == null) return target;
+    const moved = base.plus(toDec(offset));
+    return moved.toFixed(Math.max(typedDecimals(e), typedDecimals(offset), moved.decimalPlaces()));
+  });
+}
+
+/**
+ * Distances for targets typed before the entry was: measured once the entry is settled (when its field is left),
+ * never on each keystroke, so typing "110" does not tie the targets to "1" on the way.
+ */
+export function fillTargetOffsets(
+  entry: string,
+  targets: readonly string[],
+  offsets: readonly (DecimalString | null)[],
+): (DecimalString | null)[] {
+  return targets.map((target, i) => offsets[i] ?? targetOffset(entry, target));
+}
+
+/**
+ * A correction to a trade that is still waiting for entry, with its targets following the corrected entry. `typed`
+ * holds what was typed in each target's correction field ('' leaves that target as it is); the result is the same
+ * map after the entry reads `entry` ('' keeps the published entry). A target that ends up where it already was is
+ * '' again, so nothing unchanged is sent as a correction. The stop-loss is not involved.
+ */
+export function followEntryCorrection(
+  trade: { entryLow: DecimalString; targets: readonly { index: number; price: DecimalString }[] },
+  entry: string,
+  typed: Readonly<Record<number, string>>,
+  offsets: readonly (DecimalString | null)[],
+): Record<number, string> {
+  const current = trade.targets.map((t) => typed[t.index]?.trim() || t.price);
+  const moved = targetsForEntry(entry.trim() === '' ? trade.entryLow : entry, current, offsets);
+  return Object.fromEntries(
+    trade.targets.map((t, i) => {
+      const next = moved[i] ?? '';
+      return [t.index, isDecimalLiteral(next) && canon(next) === canon(t.price) ? '' : next];
+    }),
+  );
 }

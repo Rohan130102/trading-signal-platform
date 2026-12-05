@@ -9,7 +9,7 @@ import { useColors } from '@/theme';
 import { space } from '@/theme/tokens';
 import { Chip, ChipRow, EmptyState, ErrorState, Field, Loading, PageTitle, Refresh, useRefresh } from '@/ui';
 
-type View_ = 'live' | 'all' | 'CLOSED';
+type View_ = 'live' | 'all' | 'CLOSED' | 'TRIAL';
 
 export default function Desk() {
   const c = useColors();
@@ -29,6 +29,8 @@ export default function Desk() {
           q,
           live: view === 'live' ? 'true' : undefined,
           status: view === 'CLOSED' ? 'CLOSED' : undefined,
+          // Trials only ever reach administrators; this lists them on their own.
+          mode: view === 'TRIAL' ? 'TRIAL' : undefined,
           page: pageParam,
           pageSize: 25,
         })}`,
@@ -68,6 +70,7 @@ export default function Desk() {
               <Chip testID="trades-live" label="Live" on={view === 'live'} onPress={() => setView('live')} />
               <Chip testID="trades-all" label="All" on={view === 'all'} onPress={() => setView('all')} />
               <Chip testID="trades-closed" label="Closed" on={view === 'CLOSED'} onPress={() => setView('CLOSED')} />
+              <Chip testID="trades-trial" label="Trials" on={view === 'TRIAL'} onPress={() => setView('TRIAL')} />
             </ChipRow>
           </View>
         }
@@ -77,10 +80,15 @@ export default function Desk() {
           ) : trades.isError ? (
             <ErrorState error={trades.error} onRetry={() => void trades.refetch()} />
           ) : (
-            <EmptyState icon="trending-up" title={view === 'live' ? 'Nothing live' : 'No trades here'}>
+            <EmptyState
+              icon="trending-up"
+              title={view === 'live' ? 'Nothing live' : view === 'TRIAL' ? 'No trials' : 'No trades here'}
+            >
               {view === 'live'
                 ? `Trades in ${LIVE_STATUSES.length} live states appear here. Publish a signal to start.`
-                : 'Try another filter.'}
+                : view === 'TRIAL'
+                  ? 'Publish with Trial on to test a setup. Only administrators see trials.'
+                  : 'Try another filter.'}
             </EmptyState>
           )
         }

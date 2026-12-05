@@ -40,11 +40,11 @@ Expo Go is enough for everything except notifications, which need a real build. 
 
 ## Screens
 
-| Who           | Screens                                                                                                                                                                                                     |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Anyone        | Sign in, first password, two-step setup and verification, recovery codes, risk disclosure and privacy                                                                                                       |
-| Subscriber    | Signals (trades grouped with their updates), Alerts, News, History, trade detail, Account, first-use tour, access-ended                                                                                     |
-| Administrator | Desk, compose, trades, trade detail with every action, subscribers (with registered phones), performance, notification health, announcements and composer, instruments, history management, drafts, account |
+| Who           | Screens                                                                                                                                                                                                                                                                                               |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Anyone        | Sign in, first password, two-step setup and verification, recovery codes, risk disclosure and privacy                                                                                                                                                                                                 |
+| Subscriber    | Signals (trades grouped with their updates), Alerts, News, History, trade detail with the stop-loss panel and chart screenshots, full-screen screenshot viewer, Account with private feedback, first-use tour, access-ended                                                                           |
+| Administrator | Desk, compose (trade type, chart screenshots), trades, trade detail with every action (Update SL / Trail SL sheet, screenshots), subscribers (with registered phones), performance, notification health, announcements and composer, instruments, history management, drafts, feedback inbox, account |
 
 Managed on the web only, because they are set rarely and are easier to check on a large screen: message templates,
 service settings, compliance approvals and the audit log.
@@ -54,8 +54,8 @@ service settings, compliance approvals and the audit log.
 - **Signals** shows one card per trade, newest activity first. The levels on the card are the trade's current ones, the
   latest update is shown prominently, and up to three earlier ones fold away. A new update moves its trade to the top; it
   never becomes a separate card.
-- **Instruments** opens a searchable, multi-select list; **Filters** holds status and direction, with a count of what is
-  on. Each active filter shows as a chip that removes itself. Choices are saved on the phone and applied by the server.
+- **Instruments** opens a searchable, multi-select list; **Filters** holds status, direction and trade type (Scalping,
+  Intraday, Swing), with a count of what is on. Each active filter shows as a chip that removes itself. Choices are saved on the phone and applied by the server.
 - **Hide** (the ⋯ on a card) affects only this subscriber, with Undo. Hidden trades stay in History, where they can be
   shown again, and their alerts still arrive.
 - **Alerts** lists every notification with read state. Opening the tab clears the badge after a moment; opening a trade
@@ -128,15 +128,32 @@ best effort, with a logged notice. No watermark is drawn over the screens.
 
 For automated screenshots in a development bundle only, start Metro with `EXPO_PUBLIC_E2E_ALLOW_CAPTURE=1`.
 
+### Chart screenshots and live changes
+
+- **Choosing images** uses the system photo picker, which needs no storage or camera permission (both are blocked in
+  the manifest). iPhone photos are asked for in the most compatible format (JPEG). HEIC files that still arrive are
+  refused with a message, because the server cannot read them.
+- **The viewer** is a screen of the app's own window, not a separate dialog window, so Android's screenshot block applies
+  to it as it does to the trade. Pinch or double-tap to zoom (up to 5×), drag when enlarged, swipe sideways for the next.
+  It uses React Native's own touch handling, with no extra native module.
+- **Uploads** go one at a time, each with progress; a failed one keeps its id, so Retry cannot store it twice. Images are
+  fetched with the session in the request header, never in the address.
+- **A trade changing state** (Awaiting Entry to Active, a close, a cancel) is applied to every copy on screen as the live
+  event arrives, ordered by trade version, so the same card changes where it is; lists are read again afterwards.
+
+The photo picker (`expo-image-picker`) and the SignalEx icons are native changes: they need a new APK, which installs over
+the current one (same package and signing key). Until then the current APK keeps its icon, and over-the-air updates do not
+reach it with this code, because its native fingerprint differs.
+
 ## Builds
 
 Three variants, chosen by `APP_VARIANT`:
 
-| Variant       | Application id           | Name               | Network rules                                     |
-| ------------- | ------------------------ | ------------------ | ------------------------------------------------- |
-| `development` | `com.signaldesk.app.dev` | SignalDesk Dev     | Plain HTTP allowed, for a server on this computer |
-| `preview`     | `….preview`              | SignalDesk Preview | HTTPS only. The app refuses to start otherwise    |
-| `production`  | `com.signaldesk.app`     | SignalDesk         | HTTPS only. The app refuses to start otherwise    |
+| Variant       | Application id           | Name             | Network rules                                     |
+| ------------- | ------------------------ | ---------------- | ------------------------------------------------- |
+| `development` | `com.signaldesk.app.dev` | SignalEx Dev     | Plain HTTP allowed, for a server on this computer |
+| `preview`     | `….preview`              | SignalEx Preview | HTTPS only. The app refuses to start otherwise    |
+| `production`  | `com.signaldesk.app`     | SignalEx         | HTTPS only. The app refuses to start otherwise    |
 
 The identifiers are placeholders. Set `APP_BUNDLE_ID` once you have registered your own, because they cannot be changed after a store
 release.

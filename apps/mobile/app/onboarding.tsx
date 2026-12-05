@@ -83,9 +83,9 @@ function Onboarding() {
   };
 
   const steps: ReactNode[] = [
-    <Step key="welcome" icon="pulse" title="Welcome to SignalDesk">
+    <Step key="welcome" icon="pulse" title="Welcome to SignalEx">
       <T c="muted">
-        The desk publishes trade signals here, and every change to them. You decide whether to act: SignalDesk never
+        The desk publishes trade signals here, and every change to them. You decide whether to act: SignalEx never
         places trades for you.
       </T>
       <T c="muted">This takes a minute. You can skip it and replay it any time from Account.</T>
@@ -219,7 +219,7 @@ function Onboarding() {
       <View style={[styles.footer, { borderTopColor: c.line }]}>
         {step > 0 && <Button label="Back" variant="ghost" testID="tour-back" onPress={() => setStep((s) => s - 1)} />}
         <Button
-          label={last ? 'Start using SignalDesk' : 'Next'}
+          label={last ? 'Start using SignalEx' : 'Next'}
           variant="primary"
           testID={last ? 'tour-done' : 'tour-next'}
           style={styles.fill}

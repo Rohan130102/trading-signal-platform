@@ -8,7 +8,7 @@ import { log } from '../common/log.js';
 import { env } from '../config/env.js';
 import { AuthService } from '../auth/auth.service.js';
 import { SESSION_COOKIE } from '../auth/session.guard.js';
-import { CH_ACCESS, CH_EVENTS, CH_REFRESH, ListenerService } from '../db/listener.service.js';
+import { ADMIN_ONLY_REFRESH, CH_ACCESS, CH_EVENTS, CH_REFRESH, ListenerService } from '../db/listener.service.js';
 import { PrismaService } from '../db/prisma.service.js';
 import { type AlertScope, AudienceService, type Periods } from '../feed/audience.service.js';
 import { toFeedEvent } from '../trades/mappers.js';
@@ -35,6 +35,8 @@ interface Conn {
   dirty: boolean;
   /** What this member may see; refreshed with every access check. */
   periods: Periods;
+  /** Administrators also follow trial trades. Fixed for the connection: a role change ends the session. */
+  admin: boolean;
 }
 
 /** An alert, with what the audience rule needs to decide who receives it. Only `event` is ever sent. */
@@ -44,14 +46,19 @@ interface RingItem {
 }
 
 const WITH_SCOPE = {
-  trade: { select: { status: true, publishedAt: true, removal: { select: { tradeId: true } } } },
+  trade: { select: { status: true, publishedAt: true, publishMode: true, removal: { select: { tradeId: true } } } },
 } as const;
 
 function toRingItem(
   row: {
     createdAt: Date;
     tradeId: string | null;
-    trade: { status: string; publishedAt: Date | null; removal: { tradeId: string } | null } | null;
+    trade: {
+      status: string;
+      publishedAt: Date | null;
+      publishMode: string;
+      removal: { tradeId: string } | null;
+    } | null;
   } & Parameters<typeof toFeedEvent>[0],
 ): RingItem {
   return {
@@ -61,6 +68,7 @@ function toRingItem(
       tradePublishedAt: row.trade?.publishedAt?.toISOString() ?? null,
       hasTrade: row.tradeId !== null,
       removed: row.trade?.removal != null,
+      trial: row.trade?.publishMode === 'TRIAL',
     },
   };
 }
@@ -106,9 +114,11 @@ export class RealtimeGateway implements OnModuleDestroy {
 
     this.listener.on(CH_EVENTS, () => void this.tail());
     // Only a reason travels; each app reloads through the API, which applies the viewer's own access.
-    this.listener.on(CH_REFRESH, (reason) => {
-      const message = { type: 'refresh', reason: reason.slice(0, 40) };
-      for (const conn of this.conns) this.send(conn, message);
+    this.listener.on(CH_REFRESH, (raw) => {
+      const adminOnly = raw.startsWith(ADMIN_ONLY_REFRESH);
+      const reason = adminOnly ? raw.slice(ADMIN_ONLY_REFRESH.length) : raw;
+      const message = { type: 'refresh', reason: reason.slice(0, 80) };
+      for (const conn of this.conns) if (!adminOnly || conn.admin) this.send(conn, message);
     });
     this.listener.on(CH_ACCESS, (userId) => {
       this.revalidateUser(userId).catch((error: Error) =>
@@ -174,6 +184,7 @@ export class RealtimeGateway implements OnModuleDestroy {
         pumping: false,
         dirty: false,
         periods,
+        admin: context.user.role === 'ADMIN',
       };
       this.conns.add(conn);
       ws.on('pong', () => {
@@ -303,7 +314,7 @@ export class RealtimeGateway implements OnModuleDestroy {
             return;
           }
           // Skipped alerts still move the cursor: the member simply never had them.
-          if (AudienceService.alertVisible(scope, conn.periods)) this.send(conn, { type: 'event', event });
+          if (AudienceService.alertVisible(scope, conn.periods, conn.admin)) this.send(conn, { type: 'event', event });
           conn.cursor = event.seq;
         }
         if (items.length === PAGE) conn.dirty = true;

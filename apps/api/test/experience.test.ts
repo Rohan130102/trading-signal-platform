@@ -594,7 +594,14 @@ describe('notification metadata and timing', () => {
       category: 'EDUCATIONAL',
       idempotencyKey: randomUUID(),
     });
-    const [signal, update, note, lesson] = await expoFor(token, 4);
+    // Deliveries go out in batches, so separate announcements can arrive in either order: pick each by what it is.
+    const sent = await expoFor(token, 4);
+    const says = (text: string) => sent.find((e) => `${e.message.title}\n${e.message.body}`.includes(text));
+    const signal = sent.find((e) => e.message.data?.category === 'NEW_SIGNAL');
+    const update = sent.find((e) => e.message.data?.tradeId === trade.id && e.message.data?.category !== 'NEW_SIGNAL');
+    const note = says('Read this.');
+    const lesson = says('How stops work.');
+    expect([signal, update, note, lesson].every(Boolean)).toBe(true);
     expect(signal?.message).toMatchObject({
       interruptionLevel: 'time-sensitive',
       priority: 'high',

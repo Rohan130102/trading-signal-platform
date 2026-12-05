@@ -13,10 +13,13 @@ import {
   type StatusGroup,
   TERMINAL_STATUSES,
   type TradeStatus,
+  type TradeCategory,
+  type TradeType,
 } from '@signaldesk/domain';
 import { notFound } from '../common/http.js';
 import { Prisma, PrismaService } from '../db/prisma.service.js';
 import { toFeedEvent, toPublicOutcome, toTradeSummary } from '../trades/mappers.js';
+import { TradeExtrasService } from '../trades/trade-extras.js';
 import { AudienceService } from './audience.service.js';
 
 /** The latest update plus up to three earlier ones, which is all a collapsed card shows. */
@@ -25,6 +28,8 @@ const RECENT_UPDATES = 4;
 export interface SignalsQuery {
   symbols: string[];
   direction?: Direction;
+  tradeType?: TradeType;
+  category?: TradeCategory;
   status: StatusGroup;
   before?: number;
   limit: number;
@@ -39,6 +44,7 @@ export class FeedService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audience: AudienceService,
+    private readonly extras: TradeExtrasService,
   ) {}
 
   /** Events after the read marker that were not opened one by one. The badge, the tab and the list agree. */
@@ -69,6 +75,8 @@ export class FeedService {
       ...(hidden.length > 0 ? { id: { notIn: hidden } } : {}),
       ...(query.symbols.length > 0 ? { instrument: { symbol: { in: query.symbols } } } : {}),
       ...(query.direction ? { direction: query.direction } : {}),
+      ...(query.tradeType ? { tradeType: query.tradeType } : {}),
+      ...(query.category ? { category: query.category } : {}),
     };
     const rows = await this.prisma.trade.findMany({
       where,
@@ -98,12 +106,13 @@ export class FeedService {
             })
           ).map((e) => e.tradeId),
     );
-    const [head, unread] = await Promise.all([
+    const [head, unread, extras] = await Promise.all([
       this.prisma.signalEvent.aggregate({ where: { broadcast: true }, _max: { seq: true } }),
       this.unreadCount(userId),
+      this.extras.forTrades(page.map((r) => r.id)),
     ]);
     const cards: SignalCard[] = page.map((row) => ({
-      ...toTradeSummary(row),
+      ...toTradeSummary(row, extras.get(row.id)),
       // The original signal is shown by the card itself, so it is not repeated as an "update".
       recentUpdates: row.events.filter((e) => e.type !== 'SIGNAL_PUBLISHED').map((e) => toFeedEvent(e, row.status)),
       unread: unreadTrades.has(row.id),

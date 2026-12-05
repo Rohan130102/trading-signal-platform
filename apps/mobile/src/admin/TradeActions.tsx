@@ -19,7 +19,12 @@ import {
   canon,
   type InstrumentSpec,
   singleEntry,
+  TRADE_TYPE_LABELS,
+  TRADE_TYPES,
+  type TradeType,
   validateSignalLevels,
+  followEntryCorrection,
+  targetOffset,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useMemo, useState } from 'react';
@@ -107,6 +112,8 @@ interface FormProps {
   error: unknown;
   confirmWiden: boolean;
   frame: { testID: string; title: string; subtitle: string; onClose: () => void };
+  /** Opened from a list: optional details are folded away, so activating is one confirmation. */
+  quick?: boolean;
 }
 
 /** One sheet for every action, so each is two taps from the trade and always shows its effect. */
@@ -114,10 +121,12 @@ export function ActionSheet({
   trade,
   kind,
   onClose,
+  quick,
 }: {
   trade: AdminTradeDetail;
   kind: ActionKind;
   onClose: () => void;
+  quick?: boolean;
 }) {
   const client = useQueryClient();
   const toast = useToast();
@@ -140,7 +149,11 @@ export function ActionSheet({
       void client.invalidateQueries({ queryKey: ['admin'] });
       toast({
         title:
-          kind === 'RECORD_EXECUTION' ? 'Recorded. Subscribers are not notified of this.' : 'Published to subscribers',
+          kind === 'RECORD_EXECUTION'
+            ? 'Recorded. Subscribers are not notified of this.'
+            : trade.publishMode === 'TRIAL'
+              ? 'Done. Trial: only administrators are notified.'
+              : 'Published to subscribers',
         tone: 'success',
       });
       onClose();
@@ -161,6 +174,7 @@ export function ActionSheet({
     pending: run.isPending,
     error: run.error,
     confirmWiden,
+    quick,
     frame: {
       testID: `action-${kind}`,
       title: TITLES[kind],
@@ -327,10 +341,11 @@ function UpcomingActivateForm({ frame, trade, run, pending, error }: Shared) {
   );
 }
 
-function ActivateForm({ frame, trade, run, pending, error }: Shared) {
+function ActivateForm({ frame, trade, run, pending, error, quick }: Shared) {
   const [entry, setEntry] = useState('');
   const [quantity, setQuantity] = useState('');
   const [comment, setComment] = useState('');
+  const [more, setMore] = useState(!quick);
   return (
     <Sheet
       {...frame}
@@ -345,21 +360,48 @@ function ActivateForm({ frame, trade, run, pending, error }: Shared) {
         />
       }
     >
-      <Row>
-        <Half>
-          <PriceField testID="activate-entry" label="Your entry" value={entry} onChange={setEntry} hint="Optional." />
-        </Half>
-        <Half>
-          <PriceField
-            testID="activate-quantity"
-            label={`Quantity (${trade.unitLabel})`}
-            value={quantity}
-            onChange={setQuantity}
-            hint="Optional. Only administrators see it."
-          />
-        </Half>
-      </Row>
-      <Comment value={comment} onChange={setComment} />
+      {quick && (
+        <T c="muted" testID="activate-summary">
+          The trade becomes active as published: entry{' '}
+          {trade.entryType === 'RANGE'
+            ? `${formatPrice(trade, trade.entryLow)} – ${formatPrice(trade, trade.entryHigh)}`
+            : formatPrice(trade, trade.entryLow)}
+          . {trade.publishMode === 'TRIAL' ? 'Administrators are notified.' : 'Subscribers are notified.'}
+        </T>
+      )}
+      {more ? (
+        <>
+          <Row>
+            <Half>
+              <PriceField
+                testID="activate-entry"
+                label="Your entry"
+                value={entry}
+                onChange={setEntry}
+                hint="Optional."
+              />
+            </Half>
+            <Half>
+              <PriceField
+                testID="activate-quantity"
+                label={`Quantity (${trade.unitLabel})`}
+                value={quantity}
+                onChange={setQuantity}
+                hint="Optional. Only administrators see it."
+              />
+            </Half>
+          </Row>
+          <Comment value={comment} onChange={setComment} />
+        </>
+      ) : (
+        <Button
+          testID="activate-more"
+          label="Add your entry, quantity or a comment"
+          variant="ghost"
+          small
+          onPress={() => setMore(true)}
+        />
+      )}
     </Sheet>
   );
 }
@@ -908,6 +950,25 @@ function CorrectForm({ frame, trade, run, pending, error }: Shared) {
   const [exitedAt, setExitedAt] = useState('');
   const [fees, setFees] = useState('');
   const [closeReason, setCloseReason] = useState<CloseReason | null>(null);
+  const [tradeType, setTradeType] = useState<TradeType | null>(null);
+  // While a single-price trade waits for entry, its targets keep their distance from a corrected entry, as in the
+  // composer: entry 100 → 110 moves 130, 160 and 200 to 140, 170 and 210. The stop-loss is never moved for you.
+  const follows = trade.status === 'PUBLISHED' && trade.entryType === 'SINGLE' && trade.stopLoss !== null;
+  const [offsets, setOffsets] = useState(() => trade.targets.map((t) => targetOffset(trade.entryLow, t.price)));
+  const changeEntry = (value: string) => {
+    setLow(value);
+    if (follows) setTargetPrices((typed) => followEntryCorrection(trade, value, typed, offsets));
+  };
+  const changeTarget = (index: number, value: string) => {
+    setTargetPrices((prev) => ({ ...prev, [index]: value }));
+    if (!follows) return;
+    const entryNow = low.trim() === '' ? trade.entryLow : low;
+    setOffsets((prev) =>
+      trade.targets.map((t, i) =>
+        t.index === index ? targetOffset(entryNow, value.trim() || t.price) : (prev[i] ?? null),
+      ),
+    );
+  };
   const selected = currentClosures.find((closure) => closure.id === closureId);
   const activatedIso = activatedAt.trim() ? parseLocalTime(activatedAt) : undefined;
   const exitedIso = exitedAt.trim() ? parseLocalTime(exitedAt) : undefined;
@@ -922,7 +983,11 @@ function CorrectForm({ frame, trade, run, pending, error }: Shared) {
     .filter((r) => r.changed);
   const send = () => {
     const edits = Object.entries(targetPrices)
-      .filter(([, value]) => value.trim() !== '')
+      .filter(([index, value]) => {
+        const v = value.trim();
+        const now = trade.targets.find((t) => t.index === Number(index))?.price;
+        return v !== '' && !(now && isDecimalLiteral(v) && canon(v) === canon(now));
+      })
       .map(([index, value]) => ({ index: Number(index), price: value.trim() }));
     run({
       reason: reason.trim(),
@@ -937,6 +1002,7 @@ function CorrectForm({ frame, trade, run, pending, error }: Shared) {
       exitedAt: exitedIso ?? undefined,
       fees: optional(fees),
       closeReason: closeReason ?? undefined,
+      tradeType: tradeType ?? undefined,
     });
   };
   return (
@@ -965,6 +1031,24 @@ function CorrectForm({ frame, trade, run, pending, error }: Shared) {
         autoFocus
       />
 
+      <SectionTitle>Trade type</SectionTitle>
+      <T v="small" c="muted">
+        {trade.tradeType
+          ? `Now ${TRADE_TYPE_LABELS[trade.tradeType]}. Change it only if it was published under the wrong type.`
+          : 'Published before trade types existed. Set one only if you are sure of it.'}
+      </T>
+      <ChipRow>
+        {TRADE_TYPES.filter((t) => t !== trade.tradeType).map((t) => (
+          <Chip
+            key={t}
+            testID={`correct-type-${t}`}
+            label={TRADE_TYPE_LABELS[t]}
+            on={tradeType === t}
+            onPress={() => setTradeType((v) => (v === t ? null : t))}
+          />
+        ))}
+      </ChipRow>
+
       <SectionTitle>Published levels</SectionTitle>
       <Row>
         <Half>
@@ -972,8 +1056,12 @@ function CorrectForm({ frame, trade, run, pending, error }: Shared) {
             testID="correct-entry"
             label={trade.entryType === 'RANGE' ? 'Lower entry' : 'Entry'}
             value={low}
-            onChange={setLow}
-            hint={`Now ${formatPrice(trade, trade.entryLow)}`}
+            onChange={changeEntry}
+            hint={
+              follows
+                ? `Now ${formatPrice(trade, trade.entryLow)}. Targets keep their distance.`
+                : `Now ${formatPrice(trade, trade.entryLow)}`
+            }
           />
         </Half>
         {trade.entryType === 'RANGE' && (
@@ -1003,7 +1091,7 @@ function CorrectForm({ frame, trade, run, pending, error }: Shared) {
               testID={`correct-target-${target.index}`}
               label={`Target ${target.index}${target.status === 'HIT' ? ' (reached)' : ''}`}
               value={targetPrices[target.index] ?? ''}
-              onChange={(value) => setTargetPrices((prev) => ({ ...prev, [target.index]: value }))}
+              onChange={(value) => changeTarget(target.index, value)}
               hint={`Now ${formatPrice(trade, target.price)}`}
             />
           </Half>

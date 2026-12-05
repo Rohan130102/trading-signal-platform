@@ -153,6 +153,7 @@ describe('signal filters', () => {
       symbols: ['XAU/USD'],
       direction: null,
       status: 'ALL',
+      tradeType: null,
     });
     expect(normaliseFilter(null)).toEqual(EMPTY_SIGNAL_FILTER);
   });

@@ -3,8 +3,11 @@ import {
   filterToQuery,
   type SignalCard as Card,
   type SignalsPage,
+  POSITIONAL_RISK_NOTE,
+  POSITIONAL_SUBLABEL,
   type StatusGroup,
   TITLES,
+  type TradeCategory,
 } from '@signaldesk/domain';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -32,6 +35,7 @@ import {
   Loading,
   PageTitle,
   Refresh,
+  Segmented,
   T,
   useRefresh,
   useToast,
@@ -96,6 +100,8 @@ export default function Signals() {
   const known = useMemo(() => instruments.data?.map((i) => i.symbol), [instruments.data]);
   const { filter, setFilter, loaded } = useSavedFilter('signals-filter', known);
   const [menuFor, setMenuFor] = useState<Card | null>(null);
+  // Positional trades ("Big Moves") have a tab of their own: a different kind of opportunity, never mixed in.
+  const [kind, setKind] = useState<TradeCategory>('REGULAR');
   const list = useRef<FlatList<Row>>(null);
   const scrolledDown = useRef(false);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
@@ -122,13 +128,13 @@ export default function Signals() {
   );
 
   const signals = useInfiniteQuery({
-    queryKey: ['signals', filter],
+    queryKey: ['signals', filter, kind],
     enabled: loaded,
     initialPageParam: undefined as number | undefined,
     // Live trades only: a trade leaves Signals when it finishes and is in History straight away.
     queryFn: ({ pageParam }) =>
       api.get<SignalsPage>(
-        `/signals${queryString({ ...filterToQuery({ ...filter, status: liveGroup(filter.status) }), limit: 20, before: pageParam })}`,
+        `/signals${queryString({ ...filterToQuery({ ...filter, status: liveGroup(filter.status) }), category: kind, limit: 20, before: pageParam })}`,
       ),
     getNextPageParam: (last) => last.nextBefore ?? undefined,
     staleTime: 30_000,
@@ -228,6 +234,20 @@ export default function Signals() {
             <ConnectionBanner />
             <Notices />
             <PushPrompt />
+            <Segmented<TradeCategory>
+              label="Kind of trade"
+              value={kind}
+              onChange={setKind}
+              options={[
+                { value: 'REGULAR', label: 'Signals', testID: 'kind-regular' },
+                { value: 'POSITIONAL', label: 'Positional', testID: 'kind-positional' },
+              ]}
+            />
+            {kind === 'POSITIONAL' && (
+              <T v="small" style={{ color: c.gold }} testID="positional-note">
+                {POSITIONAL_SUBLABEL}. {POSITIONAL_RISK_NOTE}
+              </T>
+            )}
             <FilterBar value={filter} onChange={setFilter} instruments={instruments.data ?? []} groups={LIVE_GROUPS} />
           </View>
         }
@@ -237,8 +257,21 @@ export default function Signals() {
           ) : signals.isError ? (
             <ErrorState error={signals.error} onRetry={() => void signals.refetch()} />
           ) : (
-            <EmptyState icon="pulse" title={filtered ? 'Nothing matches these filters' : 'No Signals Yet'}>
-              {filtered ? 'Try fewer filters, or reset them.' : 'New signals will appear here.'}
+            <EmptyState
+              icon="pulse"
+              title={
+                filtered
+                  ? 'Nothing matches these filters'
+                  : kind === 'POSITIONAL'
+                    ? 'No positional trades right now'
+                    : 'No Signals Yet'
+              }
+            >
+              {filtered
+                ? 'Try fewer filters, or reset them.'
+                : kind === 'POSITIONAL'
+                  ? 'Positional trades appear here when they are published.'
+                  : 'New signals will appear here.'}
             </EmptyState>
           )
         }

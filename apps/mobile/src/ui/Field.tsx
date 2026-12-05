@@ -34,7 +34,7 @@ export const Field = forwardRef<InputHandle, FieldProps>(function Field(
           accessibilityLabel={label}
           accessibilityHint={typeof hint === 'string' ? hint : undefined}
           placeholderTextColor={c.subtle}
-          selectionColor={c.buy}
+          selectionColor={c.gold}
           secureTextEntry={secret && !revealed}
           maxFontSizeMultiplier={1.4}
           keyboardAppearance={c.scheme}

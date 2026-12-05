@@ -26,6 +26,11 @@ export interface LiveConnectionOptions {
   onAccessChanged: () => void;
   /** Lists changed without a new event (a trade was removed, a rule changed): reload them. */
   onRefresh?: (reason: string) => void;
+  /**
+   * The connection is live again after having been lost. Missed events are replayed by the server; this lets
+   * the app also re-read its lists, so what it shows matches the database however long it was away.
+   */
+  onResumed?: () => void;
 }
 
 const CONNECTING = 0;
@@ -48,6 +53,7 @@ export class LiveConnection {
   private pongDeadline: number | null = null;
   private stopped = false;
   private ready = false;
+  private everReady = false;
 
   constructor(private readonly options: LiveConnectionOptions) {}
 
@@ -131,6 +137,8 @@ export class LiveConnection {
         this.attempts = 0;
         this.ready = true;
         this.options.onState('live');
+        if (this.everReady) this.options.onResumed?.();
+        this.everReady = true;
       } else if (data.type === 'refresh') {
         this.options.onRefresh?.(data.reason ?? '');
       }

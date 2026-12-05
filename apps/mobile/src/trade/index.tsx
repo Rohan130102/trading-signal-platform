@@ -24,6 +24,9 @@ import { useColors } from '@/theme';
 import type { Palette } from '@/theme/tokens';
 import { radius, space } from '@/theme/tokens';
 import { Badge, T, type TextVariant, type Tone } from '@/ui';
+import { InstructionNote, PositionalBadge, TradeTypeBadge, TrialBadge } from './extras';
+
+export { InstructionNote, PositionalBadge, StopPanel, TradeDisclaimer, TradeTypeBadge, TrialBadge } from './extras';
 
 export function DirectionBadge({ direction, large }: { direction: Direction; large?: boolean }) {
   const c = useColors();
@@ -148,6 +151,7 @@ export function Levels({
   stopLoss,
   originalStopLoss,
   big,
+  hideStop,
 }: {
   precision: number;
   entryLow?: string;
@@ -158,6 +162,8 @@ export function Levels({
   stopLoss: string | null;
   originalStopLoss?: string | null;
   big?: boolean;
+  /** The stop-loss is shown on its own nearby (the trade page's stop-loss panel). */
+  hideStop?: boolean;
 }) {
   const fmt = (v: string) => formatPrice({ pricePrecision: precision }, v);
   const moved = originalStopLoss != null && stopLoss !== null && originalStopLoss !== stopLoss;
@@ -171,7 +177,7 @@ export function Levels({
           value={entryType === 'RANGE' ? `${fmt(entryLow)} – ${fmt(entryHigh as string)}` : fmt(entryLow)}
         />
       )}
-      {stopLoss !== null && (
+      {stopLoss !== null && !hideStop && (
         <PriceCell
           big={big}
           testID="level-stop"
@@ -216,7 +222,7 @@ export function ChangeLine({ event }: { event: FeedEvent }) {
   const fmt = (v: string) => formatPrice({ pricePrecision: p.pricePrecision ?? 2 }, v);
   if (event.type === 'STOP_MOVED' && p.previousStop && p.newStop) {
     const label =
-      p.stopKind === 'TRAIL' ? 'Trail stop-loss' : p.stopKind === 'BREAKEVEN' ? 'Stop-loss to breakeven' : 'Stop-loss';
+      p.stopKind === 'TRAIL' ? 'SL trailed' : p.stopKind === 'BREAKEVEN' ? 'SL moved to entry' : 'SL updated';
     return (
       <View style={styles.change}>
         <T c="muted">{label}</T>
@@ -277,6 +283,14 @@ export function ChangeLine({ event }: { event: FeedEvent }) {
       />
     );
   }
+  if (event.type === 'TRAIL_INSTRUCTION' && p.message) {
+    return (
+      <View style={styles.change}>
+        <Ionicons name="navigate" size={14} color={c.gold} accessibilityLabel="Trailing instruction" />
+        <T style={{ flexShrink: 1 }}>{p.message}</T>
+      </View>
+    );
+  }
   if (event.type === 'URGENT_INSTRUCTION' || event.type === 'ANNOUNCEMENT') {
     return <T>{p.message}</T>;
   }
@@ -305,7 +319,9 @@ export function ChangeLine({ event }: { event: FeedEvent }) {
 }
 
 const hasChangeLine = (event: FeedEvent) =>
-  ['STOP_MOVED', 'TARGET_HIT', 'TARGETS_MODIFIED', 'PARTIAL_BOOKED', 'TRADE_CLOSED'].includes(event.type);
+  ['STOP_MOVED', 'TARGET_HIT', 'TARGETS_MODIFIED', 'PARTIAL_BOOKED', 'TRADE_CLOSED', 'TRAIL_INSTRUCTION'].includes(
+    event.type,
+  );
 
 function toneColor(c: Palette, tone: TemplateTone): string {
   return { BUY: c.buy, SELL: c.sell, UPDATE: c.update, SUCCESS: c.success, STOP: c.stop, NEUTRAL: c.lineStrong }[tone];
@@ -355,6 +371,7 @@ export function FeedCard({ event, fresh, adminLink }: { event: FeedEvent; fresh?
             Priority
           </Badge>
         )}
+        <TrialBadge trial={p.trial} />
         <View style={styles.spacer} />
         <Time iso={event.createdAt} />
       </View>
@@ -372,6 +389,8 @@ export function FeedCard({ event, fresh, adminLink }: { event: FeedEvent; fresh?
           <T v={isNew ? 'heading' : 'strong'} style={isNew ? { fontWeight: '700' } : undefined}>
             {p.symbol}
           </T>
+          {isNew && <TradeTypeBadge type={p.tradeType} />}
+          {isNew && <PositionalBadge category={p.tradeCategory} />}
           {!isNew && event.tradeStatus && <StatusBadge status={event.tradeStatus} />}
           {isNew && event.tradeStatus && event.tradeStatus !== 'PUBLISHED' && (
             <StatusBadge status={event.tradeStatus} />
@@ -452,6 +471,9 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
         <T v="heading" style={{ fontWeight: '700' }}>
           {trade.symbol}
         </T>
+        <TradeTypeBadge type={trade.tradeType} />
+        <PositionalBadge category={trade.category} />
+        <TrialBadge trial={trade.publishMode === 'TRIAL'} />
         {trade.stopLoss === null && trade.status === 'PUBLISHED' ? (
           <Badge tone="update">Awaiting activation</Badge>
         ) : (
@@ -472,10 +494,23 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
         stopLoss={trade.stopLoss}
         originalStopLoss={trade.originalStopLoss}
       />
+      {trade.latestInstruction && <InstructionNote instruction={trade.latestInstruction} compact />}
       <View style={[styles.latest, { borderTopColor: c.line }]}>
         <T v="small" c="muted" numberOfLines={1} style={{ flex: 1 }}>
           {trade.updatesCount > 0 ? trade.lastEventTitle : 'No updates yet'}
         </T>
+        {trade.attachmentCount > 0 && (
+          <View
+            style={styles.shots}
+            accessible
+            accessibilityLabel={`${trade.attachmentCount} screenshot${trade.attachmentCount === 1 ? '' : 's'}`}
+          >
+            <Ionicons name="images-outline" size={13} color={c.muted} />
+            <T v="caption" c="muted" num>
+              {trade.attachmentCount}
+            </T>
+          </View>
+        )}
         {trade.lastEventAt && <Time iso={trade.lastEventAt} />}
       </View>
     </Pressable>
@@ -588,6 +623,7 @@ const styles = StyleSheet.create({
   spacer: { flexGrow: 1 },
   identity: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm },
   announce: { flexDirection: 'row', gap: space.sm },
+  shots: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   latest: {
     flexDirection: 'row',
     alignItems: 'center',

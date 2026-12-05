@@ -252,8 +252,8 @@ describe('trailing stop wording', () => {
     const res = await act(trade, 'TRAIL_STOP', { referencePrice: String(entry + 150), trailPoints: '20' });
     expect(res.status).toBe(201);
     const event = res.body.trade.events.at(-1);
-    expect(event.title).toMatch(/^Trail stop-loss to /);
-    expect(event.body).toMatch(/^Trail the stop-loss on trade T-\d+ to /);
+    expect(event.title).toBe('INTRADAY · SL Trailed');
+    expect(event.body).toMatch(/^BUY XAU\/USD\nSL: \$[\d,.]+ → \$[\d,.]+$/);
     expect(`${event.title} ${event.body}`).not.toMatch(/pts|points/i);
   });
 

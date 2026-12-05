@@ -278,7 +278,7 @@ export const DEFAULT_ANNOUNCEMENT_TEMPLATES: AnnouncementTemplateInput[] = [
     name: 'Scheduled maintenance',
     category: 'MAINTENANCE',
     title: 'Scheduled maintenance',
-    body: 'SignalDesk will be unavailable on [date] from [start time] to [end time] for maintenance. Signals sent before then are not affected. Check the app once it is back.',
+    body: 'SignalEx will be unavailable on [date] from [start time] to [end time] for maintenance. Signals sent before then are not affected. Check the app once it is back.',
     active: true,
     sortOrder: 40,
   },

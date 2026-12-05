@@ -1,12 +1,19 @@
 'use client';
 
 import type { TradeDetail } from '@signaldesk/domain';
-import { STATUS_LABELS } from '@signaldesk/domain';
+import { POSITIONAL_RISK_NOTE, STATUS_LABELS } from '@signaldesk/domain';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { DirectionBadge, Levels, OutcomeSummary, StatusBadge, Timeline } from '@/components/trade';
+import {
+  PositionalBadge,
+  ScreenshotStrip,
+  StopPanel,
+  TradeDisclaimer,
+  TradeTypeBadge,
+} from '@/components/trade-extras';
 import { Badge, Card, ErrorState, Loading } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
@@ -54,12 +61,15 @@ export default function TradePage() {
         <div className="flex flex-wrap items-center gap-2">
           <DirectionBadge direction={t.direction} large />
           <h1 className="text-[22px] font-semibold tracking-tight">{t.symbol}</h1>
+          <TradeTypeBadge type={t.tradeType} />
+          <PositionalBadge category={t.category} />
           <StatusBadge status={t.status} />
           {t.priority === 'PRIORITY' && <Badge tone="update">Priority</Badge>}
         </div>
         <p className="mt-1 text-[13px] text-muted">
           <span className="num">{t.ref}</span> · Published {formatDateTime(t.publishedAt)}
         </p>
+        {t.category === 'POSITIONAL' && <p className="mt-1.5 text-[13px] text-gold">{POSITIONAL_RISK_NOTE}</p>}
       </header>
 
       <Card className="mt-4 p-4 sm:p-5">
@@ -71,8 +81,21 @@ export default function TradePage() {
           entryType={t.entryType}
           targets={t.targets}
           stopLoss={t.stopLoss}
-          originalStopLoss={t.originalStopLoss}
+          hideStop
         />
+        {t.stopLoss !== null && (
+          <div className="mt-4">
+            <StopPanel
+              stopLoss={t.stopLoss}
+              originalStopLoss={t.originalStopLoss}
+              stopUpdatedAt={t.stopUpdatedAt}
+              latestInstruction={t.latestInstruction}
+              precision={t.pricePrecision}
+              quoteCurrency={t.quoteCurrency}
+              events={t.events}
+            />
+          </div>
+        )}
         {t.entryExpiresAt && t.status === 'PUBLISHED' && (
           <p className="mt-3 text-[13px] text-muted">Entry valid until {formatDateTime(t.entryExpiresAt)}.</p>
         )}
@@ -83,13 +106,20 @@ export default function TradePage() {
         )}
       </Card>
 
+      {t.attachments.length > 0 && (
+        <div className="mt-6">
+          <ScreenshotStrip attachments={t.attachments} />
+        </div>
+      )}
+
       <section aria-labelledby="timeline" className="mt-6">
         <h2 id="timeline" className="mb-3 text-[13px] font-semibold text-muted">
           What happened, in order
         </h2>
         <Timeline events={t.events} />
       </section>
-      <p className="mt-8 text-xs leading-relaxed text-subtle">
+      <TradeDisclaimer category={t.category} className="mt-8" />
+      <p className="mt-3 text-xs leading-relaxed text-subtle">
         General information, not personal advice. You decide whether to act on it. Prices can move before you read this.{' '}
         <Link href="/disclosures" className="underline">
           Risk disclosure

@@ -7,6 +7,7 @@ import {
   type SignalCard as Card,
   STATUS_LABELS,
   type TargetState,
+  TRADE_TYPE_LABELS,
 } from '@signaldesk/domain';
 import { useRouter } from 'expo-router';
 import { memo, useState } from 'react';
@@ -15,6 +16,7 @@ import { haptics } from '@/lib/haptics';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
 import { Badge, T } from '@/ui';
+import { PositionalBadge, TradeTypeBadge } from './extras';
 import { ChangeLine, DirectionBadge, StatusBadge, Time } from './index';
 
 const OUTCOME = {
@@ -27,6 +29,7 @@ const OUTCOME = {
 /** Updates that read best as before → after. Anything else shows its title; corrections are on the trade page. */
 const CHANGE_TYPES = new Set<FeedEvent['type']>([
   'STOP_MOVED',
+  'TRAIL_INSTRUCTION',
   'TARGET_HIT',
   'TARGETS_MODIFIED',
   'PARTIAL_BOOKED',
@@ -37,7 +40,7 @@ function summary(card: Card): string {
   const fmt = (v: string) => formatPrice({ pricePrecision: card.pricePrecision }, v);
   const entry = card.entryType === 'RANGE' ? `${fmt(card.entryLow)} to ${fmt(card.entryHigh)}` : fmt(card.entryLow);
   const parts = [
-    `${card.direction === 'BUY' ? 'Buy' : 'Sell'} ${card.symbol}`,
+    `${card.tradeType ? `${TRADE_TYPE_LABELS[card.tradeType]}, ` : ''}${card.direction === 'BUY' ? 'Buy' : 'Sell'} ${card.symbol}`,
     card.stopLoss === null ? 'Upcoming trade, awaiting activation' : STATUS_LABELS[card.status],
     card.stopLoss === null ? `Entry zone ${entry}` : `Entry ${entry}, stop-loss ${fmt(card.stopLoss)}`,
     ...card.targets.map((t) => `Target ${t.index} ${fmt(t.price)}${t.status === 'HIT' ? ', reached' : ''}`),
@@ -235,6 +238,8 @@ export const SignalCard = memo(function SignalCard({
         </Pressable>
       </View>
       <View style={styles.meta}>
+        <TradeTypeBadge type={card.tradeType} />
+        <PositionalBadge category={card.category} />
         {card.priority === 'PRIORITY' && (
           <Badge tone="update" icon="warning">
             Priority
@@ -246,6 +251,19 @@ export const SignalCard = memo(function SignalCard({
         <T v="caption" c="subtle" num numberOfLines={1} style={styles.shrink}>
           {meta.join(' · ')}
         </T>
+        {card.attachmentCount > 0 && (
+          <View
+            style={styles.shots}
+            testID="card-screenshots"
+            accessible
+            accessibilityLabel={`${card.attachmentCount} screenshot${card.attachmentCount === 1 ? '' : 's'}`}
+          >
+            <Ionicons name="images-outline" size={13} color={c.muted} />
+            <T v="caption" c="muted" num>
+              {card.attachmentCount}
+            </T>
+          </View>
+        )}
       </View>
 
       <CompactLevels
@@ -357,5 +375,6 @@ const styles = StyleSheet.create({
     marginVertical: -10,
     paddingRight: space.md,
   },
+  shots: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   earlier: { borderLeftWidth: 2, paddingLeft: space.md, paddingVertical: space.xs, gap: 2, marginBottom: space.xs },
 });

@@ -2,12 +2,14 @@
 
 import type { DashboardResponse, TradeSummary } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, CheckCircle2, CircleAlert, FileEdit, Megaphone, Plus } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, CircleAlert, FileEdit, Megaphone, Plus, Siren } from 'lucide-react';
 import Link from 'next/link';
 import { type FormEvent, useState } from 'react';
 import { toast } from 'sonner';
 import { DispatchStatus } from '@/components/admin/dispatch';
+import { AwaitingActions } from '@/components/admin/quick-activate';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
+import { PositionalBadge, TrialBadge } from '@/components/trade-extras';
 import {
   Button,
   buttonClass,
@@ -28,29 +30,60 @@ import { api } from '@/lib/api';
 import { formatDateTime, formatRelative, newKey, signedPoints } from '@/lib/format';
 import { formatPrice } from '@signaldesk/domain';
 
+function TradeLine({ trade }: { trade: TradeSummary }) {
+  return (
+    <>
+      <DirectionBadge direction={trade.direction} />
+      <span className="font-semibold">{trade.symbol}</span>
+      <span className="num text-xs text-subtle">{trade.ref}</span>
+      <StatusBadge status={trade.status} />
+      <PositionalBadge category={trade.category} />
+      <TrialBadge trial={trade.publishMode === 'TRIAL'} />
+      {trade.priority === 'PRIORITY' && <Siren className="size-3.5 text-update" aria-label="Priority" />}
+      <span className="num ml-auto text-[13px] text-muted">
+        {trade.stopLoss === null ? (
+          'Upcoming'
+        ) : (
+          <>
+            SL <span className="text-stop">{formatPrice(trade, trade.stopLoss)}</span>
+          </>
+        )}
+      </span>
+    </>
+  );
+}
+
 function TradeRow({ trade }: { trade: TradeSummary }) {
+  // A trade awaiting entry can be activated from here, by the same operation as its page.
+  if (trade.status === 'PUBLISHED') {
+    return (
+      <li className="border-t border-line px-4 py-2.5 sm:px-5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <TradeLine trade={trade} />
+        </div>
+        <div className="mt-2 sm:ml-auto sm:max-w-80">
+          <AwaitingActions trade={trade} />
+        </div>
+      </li>
+    );
+  }
   return (
     <li>
       <Link
         href={`/admin/trades/${trade.id}`}
         className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 transition-colors hover:bg-neutral-soft sm:px-5"
       >
-        <DirectionBadge direction={trade.direction} />
-        <span className="font-semibold">{trade.symbol}</span>
-        <span className="num text-xs text-subtle">{trade.ref}</span>
-        <StatusBadge status={trade.status} />
-        <span className="num ml-auto text-[13px] text-muted">
-          {trade.stopLoss === null ? (
-            'Upcoming'
-          ) : (
-            <>
-              SL <span className="text-stop">{formatPrice(trade, trade.stopLoss)}</span>
-            </>
-          )}
-        </span>
+        <TradeLine trade={trade} />
       </Link>
     </li>
   );
+}
+
+/** Trial trades are listed, marked, but never counted with live ones. */
+const liveOnly = (trades: TradeSummary[]) => trades.filter((t) => t.publishMode === 'LIVE').length;
+function trialHint(trades: TradeSummary[]): string | undefined {
+  const trials = trades.length - liveOnly(trades);
+  return trials > 0 ? `plus ${trials} trial${trials === 1 ? '' : 's'}` : undefined;
 }
 
 function TradeList({ title, trades, empty }: { title: string; trades: TradeSummary[]; empty: string }) {
@@ -193,8 +226,8 @@ export default function AdminDashboard() {
       )}
       <Card className="mb-4">
         <dl className="grid grid-cols-2 divide-line sm:grid-cols-4 sm:divide-x">
-          <Stat label="Active trades" value={d.active.length} />
-          <Stat label="Awaiting entry" value={d.awaitingEntry.length} />
+          <Stat label="Active trades" value={liveOnly(d.active)} hint={trialHint(d.active)} />
+          <Stat label="Awaiting entry" value={liveOnly(d.awaitingEntry)} hint={trialHint(d.awaitingEntry)} />
           <Stat
             label="Active subscribers"
             value={d.subscribers.active}
@@ -207,7 +240,8 @@ export default function AdminDashboard() {
           />
         </dl>
       </Card>
-      <div className="grid gap-4 lg:grid-cols-2">
+      {/* One column on a phone, never wider than the screen: long activity lines are cut off, not allowed to widen it. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="flex flex-col gap-4">
           <TradeList title="Active" trades={d.active} empty="No trades are active." />
           <TradeList title="Awaiting entry" trades={d.awaitingEntry} empty="No signals are waiting for entry." />
