@@ -36,6 +36,15 @@ export default function More() {
           right={count(inbox.data?.openPasswordResets)}
           onPress={() => router.push('/admin/password-resets')}
         />
+        <Divider />
+        <ListRow
+          testID="more-feedback"
+          icon="chatbubble-ellipses-outline"
+          title="Feedback"
+          subtitle="Private messages from members"
+          right={count(inbox.data?.newFeedback)}
+          onPress={() => router.push('/admin/feedback')}
+        />
       </Card>
       <Card padded={false} style={{ paddingHorizontal: space.lg }}>
         <ListRow

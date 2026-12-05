@@ -5,7 +5,7 @@
 :root,
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0b0d10;
+  --bg: #09090b;
   --surface: #13161b;
   --raised: #1a1e24;
   --text: #eceef1;
@@ -13,7 +13,7 @@
   --subtle: #8a939e;
   --line: rgb(255 255 255 / 8%);
   --line-strong: rgb(255 255 255 / 16%);
-  --primary: #eceef1;
+  --primary: #d4b06a;
   --primary-text: #0b0d10;
   --buy: #5aa9ff;
   --sell: #ee7ab6;
@@ -26,6 +26,13 @@
   --success-soft: rgb(63 207 142 / 13%);
   --stop-soft: rgb(255 107 107 / 13%);
   --neutral-soft: rgb(255 255 255 / 7%);
+  /* The SignalEx gold, taken from the logo. For brand touches and the main action, never for data. */
+  --gold: #d4b06a;
+  --gold-soft: rgb(212 176 106 / 14%);
+  /* Trade types. Outlined, so they never read as BUY (blue, filled) or SELL (pink, filled). */
+  --scalping: #f59e3b;
+  --intraday: #8b9dff;
+  --swing: #c08cff;
   --shadow: 0 8px 30px rgb(0 0 0 / 45%);
   /* Chart pair for favourable and unfavourable outcomes, validated for colour-blind separation on --surface.
      Not --success/--stop: red and green fail that check here, and blue already means BUY. */
@@ -56,6 +63,11 @@
   --success-soft: rgb(11 122 75 / 10%);
   --stop-soft: rgb(196 40 45 / 10%);
   --neutral-soft: rgb(0 0 0 / 5%);
+  --gold: #8a6524;
+  --gold-soft: rgb(138 101 36 / 10%);
+  --scalping: #a65400;
+  --intraday: #3846c4;
+  --swing: #7a3fc6;
   --shadow: 0 8px 30px rgb(0 0 0 / 12%);
   --chart-win: #00809c;
   --chart-loss: #c8402a;
@@ -83,6 +95,11 @@
   --color-success-soft: var(--success-soft);
   --color-stop-soft: var(--stop-soft);
   --color-neutral-soft: var(--neutral-soft);
+  --color-gold: var(--gold);
+  --color-gold-soft: var(--gold-soft);
+  --color-scalping: var(--scalping);
+  --color-intraday: var(--intraday);
+  --color-swing: var(--swing);
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
   --shadow-float: var(--shadow);

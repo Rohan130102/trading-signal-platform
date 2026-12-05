@@ -88,7 +88,7 @@ export function buildOpenApi(controllers: (new (...args: never[]) => object)[], 
   return {
     openapi: '3.1.0',
     info: {
-      title: 'SignalDesk API',
+      title: 'SignalEx API',
       version: '1.0.0',
       description:
         'Signal communication platform. It does not place orders. State-changing requests with a cookie must carry an allowed Origin header.',

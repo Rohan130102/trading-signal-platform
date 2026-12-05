@@ -3,7 +3,7 @@ import type { PublicInfo } from '@signaldesk/domain';
 export type { PublicInfo };
 
 const FALLBACK: PublicInfo = {
-  serviceName: 'SignalDesk',
+  serviceName: 'SignalEx',
   serviceDescription: '',
   legalEntityName: '',
   regulatoryStatement: '',

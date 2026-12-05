@@ -9,6 +9,7 @@ import {
   type ReportTrade,
   summarizePerformance,
   type TradeAggregate,
+  type TradeType,
 } from '@signaldesk/domain';
 import { env } from '../config/env.js';
 import { Prisma, PrismaService } from '../db/prisma.service.js';
@@ -22,6 +23,8 @@ export interface PerformanceFilter {
   from?: string;
   to?: string;
   symbol?: string;
+  /** Only trades of this type. Trades from before types existed count only when no type is chosen. */
+  tradeType?: TradeType;
 }
 
 /**
@@ -41,6 +44,7 @@ export class PerformanceService {
     const where: Prisma.TradeWhereInput = {
       status: { not: 'DRAFT' },
       ...(filter.symbol ? { instrument: { symbol: filter.symbol } } : {}),
+      ...(filter.tradeType ? { tradeType: filter.tradeType } : {}),
       ...(filter.from || filter.to
         ? {
             publishedAt: {
@@ -133,6 +137,7 @@ export class PerformanceService {
         ref: row.ref,
         symbol,
         direction: row.direction,
+        tradeType: row.tradeType ?? null,
         status: row.status,
         publishedAt: row.publishedAt?.toISOString() ?? null,
         finishedAt,

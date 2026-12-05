@@ -75,20 +75,24 @@ test('complete administrator journey', async ({ page, browser }) => {
   });
 
   await test.step('move the stop-loss: the original is retained in the timeline', async () => {
-    await page.getByRole('button', { name: 'Update Stop-Loss' }).click();
+    const price = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2 });
+    await page.getByRole('button', { name: 'Update SL / Trail SL' }).click();
     await page.getByLabel('New stop-loss').fill(String(entry + 50));
-    await page.getByRole('button', { name: 'Move and notify' }).click();
-    await expect(page.getByText('Stop-loss (now)')).toBeVisible();
-    await expect(page.getByText(/was/).first()).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Move stop-loss to/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Update SL and notify' }).click();
+    await expect(page.getByText('Current stop-loss')).toBeVisible();
+    await expect(page.getByText(`Original ${price(entry - 180)}`)).toBeVisible();
+    await expect(page.getByRole('heading', { name: /SL Updated/ })).toBeVisible();
     await expect(page.getByText('By Owner Admin').first()).toBeVisible();
   });
 
   await test.step('widening risk needs a second, explicit confirmation', async () => {
-    await page.getByRole('button', { name: 'Update Stop-Loss' }).click();
+    await page.getByRole('button', { name: 'Update SL / Trail SL' }).click();
     await page.getByLabel('New stop-loss').fill(String(entry + 10));
-    await page.getByRole('button', { name: 'Move and notify' }).click();
-    await expect(page.getByText('This increases risk')).toBeVisible();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('This loosens the stop-loss')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Loosen SL and notify' })).toBeDisabled();
+    await dialog.getByLabel('I mean to loosen it').check();
+    await expect(dialog.getByRole('button', { name: 'Loosen SL and notify' })).toBeEnabled();
     await page.getByRole('button', { name: 'Close' }).click();
   });
 
@@ -333,11 +337,11 @@ test('trade actions work from the keyboard, and shortcuts stay out of the way wh
   // M, type the price, Enter: three inputs to move a stop.
   await page.keyboard.press('m');
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('heading', { name: 'Update Stop-Loss' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Update SL / Trail SL' })).toBeVisible();
   await expect(dialog.getByLabel('New stop-loss')).toBeFocused();
   await page.keyboard.type(String(entry - 100));
   await page.keyboard.press('Enter');
-  await expect(page.getByText('Stop-loss (now)')).toBeVisible();
+  await expect(page.getByText('Current stop-loss')).toBeVisible();
 
   // A letter typed into a field is text, not a shortcut.
   await page.keyboard.press('u');

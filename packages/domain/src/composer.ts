@@ -1,7 +1,7 @@
 import { canon, type Dec, type DecimalString, isDecimalLiteral, toDec } from './decimal.js';
 import type { AdminTradeDetail, FeedEvent } from './dto.js';
-import { formatPrice, type InstrumentSpec, type Issue, pointsToPriceDistance } from './instrument.js';
-import { entryLabel } from './lifecycle.js';
+import { type InstrumentSpec, type Issue, pointsToPriceDistance } from './instrument.js';
+import { entryMoneyLabel, moneyLabel } from './lifecycle.js';
 import { type CalculationBasis, type ClosureResult, computeClosureResult } from './pnl.js';
 import {
   type CalculatedLevels,
@@ -18,6 +18,7 @@ import {
 } from './signal.js';
 import type { Priority } from './status.js';
 import { renderTemplateText, type TemplateKind } from './templates.js';
+import { type TradeType, withTradeTypePrefix } from './trade-type.js';
 
 /**
  * What an administrator sees before anything is sent. Every client uses this, so the web and the phone
@@ -140,8 +141,11 @@ export function previewSignalEvent(input: {
   priority: Priority;
   commentary: string;
   template: { title: string; body: string } | undefined;
+  /** Shown first in the alert, as the server writes it. */
+  tradeType?: TradeType | null;
 }): FeedEvent | null {
   const { spec, direction, composed, priority, template } = input;
+  const tradeType = input.tradeType ?? null;
   if (!composed.entry || composed.issues.length > 0 || (!composed.upcoming && composed.targets.length === 0)) {
     return null;
   }
@@ -150,11 +154,13 @@ export function previewSignalEvent(input: {
     ref: 'T-NEW',
     instrument: spec.symbol,
     direction,
-    entry: entryLabel(spec, composed.entry),
-    stop: composed.upcoming ? null : formatPrice(spec, composed.stopLoss),
-    target1: composed.targets[0] ? formatPrice(spec, composed.targets[0]) : null,
-    target2: composed.targets[1] ? formatPrice(spec, composed.targets[1]) : null,
-    target3: composed.targets[2] ? formatPrice(spec, composed.targets[2]) : null,
+    // The same wording the server publishes: currency symbol and all.
+    entry: entryMoneyLabel(spec, composed.entry),
+    stop: composed.upcoming ? null : moneyLabel(spec, composed.stopLoss),
+    target1: composed.targets[0] ? moneyLabel(spec, composed.targets[0]) : null,
+    target2: composed.targets[1] ? moneyLabel(spec, composed.targets[1]) : null,
+    target3: composed.targets[2] ? moneyLabel(spec, composed.targets[2]) : null,
+    targets: composed.targets.map((t) => moneyLabel(spec, t)).join(', '),
     comment,
   };
   return {
@@ -166,7 +172,7 @@ export function previewSignalEvent(input: {
     category: 'NEW_SIGNAL',
     tone: direction === 'BUY' ? 'BUY' : 'SELL',
     priority,
-    title: template ? renderTemplateText(template.title, context) : '',
+    title: template ? withTradeTypePrefix(renderTemplateText(template.title, context), tradeType) : '',
     body: template ? renderTemplateText(template.body, context) : '',
     tradeStatus: 'PUBLISHED',
     createdAt: new Date().toISOString(),
@@ -178,6 +184,7 @@ export function previewSignalEvent(input: {
       entryType: composed.entry.type,
       entryLow: composed.entry.low,
       entryHigh: composed.entry.high,
+      tradeType,
       comment,
       after: {
         status: 'PUBLISHED',

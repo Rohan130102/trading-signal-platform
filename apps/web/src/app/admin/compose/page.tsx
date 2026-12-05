@@ -22,6 +22,10 @@ import {
   ENTRY_WINDOW_CHOICES,
   entryWindowLabel,
   type PlatformSettings,
+  TRADE_TYPE_HINTS,
+  TRADE_TYPE_LABELS,
+  TRADE_TYPES,
+  type TradeType,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
@@ -31,6 +35,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DispatchStatus } from '@/components/admin/dispatch';
+import { ScreenshotPicker, UploadQueue, useScreenshotQueue } from '@/components/admin/trade-screenshots';
 import { FeedCard } from '@/components/trade';
 import {
   Button,
@@ -72,6 +77,8 @@ interface TemplateRow {
 interface FormState {
   instrumentId: string;
   direction: Direction | null;
+  /** Required: every new trade is scalping, intraday or swing. */
+  tradeType: TradeType;
   entryType: EntryType;
   entryLow: string;
   entryHigh: string;
@@ -93,6 +100,7 @@ interface FormState {
 const EMPTY: FormState = {
   instrumentId: '',
   direction: null,
+  tradeType: 'INTRADAY',
   entryType: 'SINGLE',
   entryLow: '',
   entryHigh: '',
@@ -158,6 +166,8 @@ function Composer() {
   const [published, setPublished] = useState<AdminTradeDetail | null>(null);
   const [cycle, setCycle] = useState(0);
   const [recent, setRecent] = useState<string[]>([]);
+  /** Chosen before publishing; uploaded straight after it, never before. */
+  const [shots, setShots] = useState<{ id: string; file: File; previewUrl: string; caption: string }[]>([]);
   const hydrated = useRef(false);
   const entryInput = useRef<HTMLInputElement>(null);
 
@@ -229,6 +239,7 @@ function Composer() {
         ...EMPTY,
         instrumentId: d.instrumentId ?? active[0]?.id ?? '',
         direction: d.direction ?? null,
+        tradeType: d.tradeType ?? 'INTRADAY',
         entryType: d.entryType ?? 'SINGLE',
         entryLow: d.entryLow ?? '',
         entryHigh: d.entryHigh ?? '',
@@ -257,6 +268,7 @@ function Composer() {
     () => ({
       instrumentId: form.instrumentId,
       direction: form.direction as Direction,
+      tradeType: form.tradeType,
       entryType: form.entryType,
       entryLow: computed.entry?.low ?? '',
       entryHigh: computed.entry?.high ?? '',
@@ -320,6 +332,7 @@ function Composer() {
       const body: DraftInput = {
         instrumentId: form.instrumentId || null,
         direction: form.direction,
+        tradeType: form.tradeType,
         entryType: form.entryType,
         entryLow: form.entryLow.trim() || null,
         entryHigh: form.entryHigh.trim() || null,
@@ -354,6 +367,7 @@ function Composer() {
   const reset = useCallback(() => {
     setPublished(null);
     setDraftRef(null);
+    setShots([]);
     publish.reset();
     setCycle((c) => c + 1);
     setForm((f) => ({ ...EMPTY, instrumentId: f.instrumentId }));
@@ -421,9 +435,10 @@ function Composer() {
             priority: form.priority,
             commentary: form.commentary,
             template: chosenTemplate,
+            tradeType: form.tradeType,
           })
         : null,
-    [chosenTemplate, computed, form.commentary, form.direction, form.priority, spec],
+    [chosenTemplate, computed, form.commentary, form.direction, form.priority, form.tradeType, spec],
   );
 
   if (instruments.isPending) return <Loading rows={2} label="Loading the composer" />;
@@ -437,7 +452,7 @@ function Composer() {
     );
   }
 
-  if (published) return <Published trade={published} onAnother={reset} />;
+  if (published) return <Published trade={published} shots={shots} onAnother={reset} />;
 
   const duplicate =
     publish.error instanceof ApiError && publish.error.code === 'DUPLICATE_SIGNAL' ? publish.error : null;
@@ -562,6 +577,28 @@ function Composer() {
                 },
               ]}
             />
+
+            <div>
+              <div className="mb-1.5 flex items-baseline justify-between gap-3">
+                <span className="text-[13px] font-medium text-muted">Trade type</span>
+                <span className="text-xs text-subtle">{TRADE_TYPE_HINTS[form.tradeType]}</span>
+              </div>
+              <Segmented
+                label="Trade type"
+                value={form.tradeType}
+                onChange={(v) => set('tradeType', v)}
+                options={TRADE_TYPES.map((t) => ({
+                  value: t,
+                  label: TRADE_TYPE_LABELS[t],
+                  activeClassName: clsx(
+                    'bg-surface font-semibold ring-1',
+                    t === 'SCALPING' && 'text-scalping ring-scalping/50',
+                    t === 'INTRADAY' && 'text-intraday ring-intraday/50',
+                    t === 'SWING' && 'text-swing ring-swing/50',
+                  ),
+                }))}
+              />
+            </div>
 
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-3">
@@ -807,6 +844,10 @@ function Composer() {
             )}
           </Card>
 
+          <Card className="p-4 sm:p-5">
+            <ScreenshotPicker shots={shots} onChange={setShots} />
+          </Card>
+
           {mode === 'advanced' && (
             <Card className="flex flex-col gap-4 p-4 sm:p-5">
               <div className="rounded-lg border border-line px-3">
@@ -945,6 +986,12 @@ function Composer() {
           ) : (
             <FormError error={publish.error} />
           )}
+          {shots.length > 0 && (
+            <p className="text-[13px] text-muted">
+              {shots.length === 1 ? 'The screenshot uploads' : `The ${shots.length} screenshots upload`} after the alert
+              goes out, so they never delay it.
+            </p>
+          )}
           <Button
             autoFocus
             variant="primary"
@@ -960,7 +1007,19 @@ function Composer() {
   );
 }
 
-function Published({ trade, onAnother }: { trade: AdminTradeDetail; onAnother: () => void }) {
+function Published({
+  trade,
+  shots,
+  onAnother,
+}: {
+  trade: AdminTradeDetail;
+  shots: { id: string; file: File; previewUrl: string; caption: string }[];
+  onAnother: () => void;
+}) {
+  const queue = useScreenshotQueue(
+    trade.id,
+    shots.map((s) => ({ ...s, status: 'waiting' as const, progress: 0 })),
+  );
   const live = useQuery({
     queryKey: ['admin', 'trade', trade.id],
     queryFn: () => api.get<AdminTradeDetail>(`/admin/trades/${trade.id}`),
@@ -999,6 +1058,12 @@ function Published({ trade, onAnother }: { trade: AdminTradeDetail; onAnother: (
           </p>
         </div>
       </Card>
+      {queue.shots.length > 0 && (
+        <Card className="mt-4 p-4">
+          <p className="mb-2 text-sm font-semibold">Screenshots</p>
+          <UploadQueue shots={queue.shots} onRetry={queue.retry} onDismiss={queue.dismiss} />
+        </Card>
+      )}
       <div className="mt-4 flex flex-wrap gap-2">
         <Link href={`/admin/trades/${trade.id}`} className={buttonClass('primary', 'lg')}>
           <ExternalLink className="size-4" aria-hidden /> Open trade

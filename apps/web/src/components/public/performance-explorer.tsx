@@ -1,10 +1,18 @@
 'use client';
 
-import { type PublicPerformanceResponse, type PublicTradeRecord, STATUS_LABELS } from '@signaldesk/domain';
+import {
+  type PublicPerformanceResponse,
+  type PublicTradeRecord,
+  STATUS_LABELS,
+  TRADE_TYPE_LABELS,
+  TRADE_TYPES,
+  type TradeType,
+} from '@signaldesk/domain';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { clsx } from 'clsx';
 import { useState, useSyncExternalStore } from 'react';
 import { CumulativeChart } from '@/components/admin/cumulative-chart';
+import { TradeTypeBadge } from '@/components/trade-extras';
 import { Button, Card, CardHeader, Field, Select, Stat } from '@/components/ui';
 import { api, queryString } from '@/lib/api';
 import { formatDateTime, percent, signedPoints } from '@/lib/format';
@@ -64,12 +72,13 @@ const PAGE = 25;
 export function PerformanceExplorer({ initial }: { initial: PublicPerformanceResponse }) {
   const [period, setPeriod] = useState<Period>('ALL');
   const [symbol, setSymbol] = useState('');
+  const [tradeType, setTradeType] = useState<TradeType | ''>('');
   const [shown, setShown] = useState(PAGE);
   const from = period === 'ALL' ? undefined : daysAgo(Number(period));
   const query = useQuery({
-    queryKey: ['public', 'performance', from, symbol],
-    queryFn: () => api.get<PublicPerformanceResponse>(`/public/performance${queryString({ from, symbol })}`),
-    initialData: from || symbol ? undefined : initial,
+    queryKey: ['public', 'performance', from, symbol, tradeType],
+    queryFn: () => api.get<PublicPerformanceResponse>(`/public/performance${queryString({ from, symbol, tradeType })}`),
+    initialData: from || symbol || tradeType ? undefined : initial,
     placeholderData: keepPreviousData,
   });
   const data = query.data ?? initial;
@@ -79,7 +88,7 @@ export function PerformanceExplorer({ initial }: { initial: PublicPerformanceRes
   return (
     <div className="flex flex-col gap-4">
       <div
-        className={clsx('grid grid-cols-2 gap-3 sm:max-w-md', query.isFetching && 'opacity-80')}
+        className={clsx('grid grid-cols-2 gap-3 sm:max-w-2xl sm:grid-cols-3', query.isFetching && 'opacity-80')}
         role="group"
         aria-label="Filters"
       >
@@ -100,6 +109,18 @@ export function PerformanceExplorer({ initial }: { initial: PublicPerformanceRes
               <option value="">All instruments</option>
               {symbols.map((s) => (
                 <option key={s}>{s}</option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <Field label="Trade type">
+          {(c) => (
+            <Select {...c} value={tradeType} onChange={(e) => setTradeType(e.target.value as TradeType | '')}>
+              <option value="">All types</option>
+              {TRADE_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {TRADE_TYPE_LABELS[t]}
+                </option>
               ))}
             </Select>
           )}
@@ -152,7 +173,7 @@ export function PerformanceExplorer({ initial }: { initial: PublicPerformanceRes
             <caption className="sr-only">Completed signals, newest first</caption>
             <thead className="text-xs text-muted">
               <tr>
-                {['Signal', 'Instrument', 'Side', 'Result', 'Closed'].map((h) => (
+                {['Signal', 'Instrument', 'Side', 'Type', 'Result', 'Closed'].map((h) => (
                   <th key={h} scope="col" className="px-4 py-2.5 font-medium">
                     {h}
                   </th>
@@ -172,6 +193,9 @@ export function PerformanceExplorer({ initial }: { initial: PublicPerformanceRes
                   </td>
                   <td className="px-4 py-2 font-medium">{r.symbol}</td>
                   <td className="px-4 py-2">{r.direction === 'SELL' ? 'Sell' : 'Buy'}</td>
+                  <td className="px-4 py-2">
+                    {r.tradeType ? <TradeTypeBadge type={r.tradeType} /> : <span className="text-subtle">–</span>}
+                  </td>
                   <td className="px-4 py-2">
                     <Result record={r} />
                   </td>

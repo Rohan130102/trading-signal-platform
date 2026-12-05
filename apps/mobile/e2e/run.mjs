@@ -306,7 +306,7 @@ J['first-sign-in-subscriber'] = async () => {
   await d.tap({ id: 'set-password-submit' });
   // The first-use tour, once. Every step can be read and passed, and finishing it is remembered.
   await d.waitFor({ id: 'onboarding' }, 20_000);
-  await expectText('Welcome to SignalDesk');
+  await expectText('Welcome to SignalEx');
   await d.screenshot('tour-1-welcome');
   for (const [step, title] of [
     [2, 'Reading a signal'],

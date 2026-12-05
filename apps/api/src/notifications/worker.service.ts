@@ -45,6 +45,7 @@ const DELIVERY_INCLUDE = {
       priority: true,
       createdAt: true,
       payload: true,
+      trade: { select: { tradeType: true } },
     },
   },
   notice: { select: { id: true, kind: true, title: true, body: true, createdAt: true } },
@@ -454,7 +455,13 @@ export class WorkerService implements OnModuleDestroy {
     const hide = user.preferences?.hidePreview ?? false;
     const category = eventCategory(event.type as EventType);
     const announcementCategory = (event.payload as { category?: string } | null)?.category ?? null;
-    const presentation = pushPresentation(event.type as EventType, category, event.priority, announcementCategory);
+    const presentation = pushPresentation(
+      event.type as EventType,
+      category,
+      event.priority,
+      announcementCategory,
+      event.trade?.tradeType ?? null,
+    );
     const message: PushMessage = {
       title: hide ? 'New update' : event.title,
       body: hide ? 'Open the app to read it.' : event.body.split('\n').slice(0, 4).join('\n').slice(0, 1000),

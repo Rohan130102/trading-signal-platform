@@ -13,6 +13,8 @@ import { STATUS_GROUPS, symbolList } from './signals-feed.js';
 import { MAX_SUBSCRIPTION_DAYS, MAX_TRIAL_DAYS } from './subscription.js';
 import { ENQUIRY_STATUSES, supportEmailField, supportWhatsappField } from './support.js';
 import { TEMPLATE_KINDS, TEMPLATE_TONES } from './templates.js';
+import { DEFAULT_TRADE_TYPE, TRADE_TYPES } from './trade-type.js';
+import { TRAIL_INSTRUCTION_PRESETS } from './stop-loss.js';
 
 /**
  * Request contracts shared by the API (authoritative validation) and the web app (inline feedback).
@@ -102,6 +104,8 @@ export const signalFieldsSchema = z.strictObject({
   targets: z.array(priceSchema).max(MAX_TARGETS).default([]),
   stopLoss: priceSchema.optional(),
   priority: z.enum(PRIORITIES).default('NORMAL'),
+  /** Scalping, intraday or swing. Older admin apps do not send it: they get the default the form shows. */
+  tradeType: z.enum(TRADE_TYPES).default(DEFAULT_TRADE_TYPE),
   templateId: z.uuid().nullable().optional(),
   commentary: comment,
   /**
@@ -156,6 +160,7 @@ export const draftSchema = z.strictObject({
   targets: z.array(z.string().max(32)).max(MAX_TARGETS).optional(),
   stopLoss: z.string().max(32).nullable().optional(),
   priority: z.enum(PRIORITIES).optional(),
+  tradeType: z.enum(TRADE_TYPES).nullable().optional(),
   templateId: z.uuid().nullable().optional(),
   commentary: comment,
 });
@@ -214,6 +219,8 @@ export const tradeCommandSchema = z.discriminatedUnion('action', [
     ...commandBase,
     /** Needed only when no entry is known, i.e. a range entry with no recorded fill. */
     price: priceSchema.optional(),
+    /** Needed when the stop is already past the entry, so going back to it raises risk. */
+    allowWiden: z.boolean().optional(),
     comment,
   }),
   z.strictObject({
@@ -226,6 +233,14 @@ export const tradeCommandSchema = z.discriminatedUnion('action', [
     /** GENERAL leaves the distance out of the alert. Omitted: the platform default applies. */
     wording: z.enum(TRAILING_STOP_WORDINGS).optional(),
     comment,
+  }),
+  /** A trailing instruction in words. The stop-loss on record does not change. */
+  z.strictObject({
+    action: z.literal('TRAIL_INSTRUCTION'),
+    ...commandBase,
+    message: z.string().trim().min(1, 'Write the instruction').max(500, 'Keep it under 500 characters'),
+    /** Which ready-made instruction it started from, if any. */
+    preset: z.enum(TRAIL_INSTRUCTION_PRESETS).optional(),
   }),
   z.strictObject({
     action: z.literal('TARGET_HIT'),
@@ -303,6 +318,8 @@ export const tradeCommandSchema = z.discriminatedUnion('action', [
     exitedAt: instant.optional(),
     closeReason: z.enum(CLOSE_REASONS).optional(),
     fees: priceSchema.nullable().optional(),
+    /** Scalping, intraday or swing. A trade published before types existed can be given one this way. */
+    tradeType: z.enum(TRADE_TYPES).optional(),
   }),
 ]);
 export type TradeCommand = z.infer<typeof tradeCommandSchema>;
@@ -442,6 +459,7 @@ export const historyQuery = z.object({
   /** Several instruments, comma-separated. Combined with `symbol` if both are sent. */
   symbols: symbolList,
   direction: z.enum(DIRECTIONS).optional(),
+  tradeType: z.enum(TRADE_TYPES).optional(),
   status: z.enum(TRADE_STATUSES).optional(),
   group: z.enum(STATUS_GROUPS).default('ALL'),
   /** HIDDEN: only what this subscriber hid or cleared. SHOWN: everything else. ALL: both, marked. */
@@ -545,6 +563,8 @@ export const performanceQuery = z.object({
   from: localDate.optional(),
   to: localDate.optional(),
   symbol: z.string().trim().max(24).optional(),
+  /** Every trade of that type in the period. Trades without a type are counted only when no type is chosen. */
+  tradeType: z.enum(TRADE_TYPES).optional(),
 });
 
 export const auditQuery = z.object({

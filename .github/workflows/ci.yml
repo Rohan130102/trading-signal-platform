@@ -144,9 +144,25 @@ jobs:
           fi
       - run: npm run typecheck -w @signaldesk/mobile
       - run: npm test -w @signaldesk/mobile
+      # Every expo-doctor check except package versions, which come next: Expo's live list of versions changes whenever
+      # Expo publishes a patch, so it would fail branches that did not change.
       - name: Project health
         run: npx expo-doctor
         working-directory: apps/mobile
+        env:
+          EXPO_DOCTOR_SKIP_DEPENDENCY_VERSION_CHECK: '1'
+      # Package versions against the list inside the installed Expo SDK: decided by this branch alone.
+      - name: Packages match the installed Expo SDK
+        run: npx expo install --check
+        working-directory: apps/mobile
+        env:
+          EXPO_OFFLINE: '1'
+      # Newer SDK patches from Expo's live list are shown here without failing the build. Taking them changes the
+      # native app, so they arrive with a new app build, not in a pull request about something else.
+      - name: Newer Expo patches (information only)
+        run: npx expo install --check
+        working-directory: apps/mobile
+        continue-on-error: true
       # Proves the JavaScript for both platforms bundles, and that native configuration is valid for both.
       - name: Bundle for Android and iOS
         run: npx expo export --platform android --platform ios --output-dir dist

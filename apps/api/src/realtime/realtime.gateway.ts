@@ -107,7 +107,7 @@ export class RealtimeGateway implements OnModuleDestroy {
     this.listener.on(CH_EVENTS, () => void this.tail());
     // Only a reason travels; each app reloads through the API, which applies the viewer's own access.
     this.listener.on(CH_REFRESH, (reason) => {
-      const message = { type: 'refresh', reason: reason.slice(0, 40) };
+      const message = { type: 'refresh', reason: reason.slice(0, 80) };
       for (const conn of this.conns) this.send(conn, message);
     });
     this.listener.on(CH_ACCESS, (userId) => {

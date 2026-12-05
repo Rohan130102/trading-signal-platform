@@ -424,7 +424,7 @@ export default function SignupPage() {
       >
         <ContactStep
           details={checked}
-          serviceName={info.data?.serviceName ?? 'SignalDesk'}
+          serviceName={info.data?.serviceName ?? 'SignalEx'}
           whatsapp={info.data?.supportWhatsapp ?? ''}
           email={info.data?.supportEmail ?? ''}
           onBack={() => setStep('details')}

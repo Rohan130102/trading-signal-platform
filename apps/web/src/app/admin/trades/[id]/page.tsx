@@ -9,7 +9,9 @@ import {
   EyeOff,
   CircleCheck,
   Flag,
+  Images,
   Lock,
+  Navigation,
   OctagonX,
   PencilLine,
   Play,
@@ -23,19 +25,32 @@ import { useParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { DispatchStatus } from '@/components/admin/dispatch';
 import { canRemove, RemoveTradesDialog, useRestoreTrades } from '@/components/admin/remove-trades';
+import { StopLossSheet, type StopSheetMode } from '@/components/admin/stop-loss-sheet';
 import { ActionDialog, type ActionKind } from '@/components/admin/trade-actions';
+import { AdminScreenshots } from '@/components/admin/trade-screenshots';
 import { DirectionBadge, Levels, StatusBadge, Timeline } from '@/components/trade';
+import { TradeTypeBadge } from '@/components/trade-extras';
 import { Badge, Button, Card, CardHeader, ErrorState, Kbd, Loading, Stat } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime, money, percent, signedPoints } from '@/lib/format';
 import { useMe } from '@/lib/session';
 
-const PRIMARY: { kind: ActionKind; label: string; icon: typeof Play; key?: string; variant?: 'primary' | 'danger' }[] =
+/** Actions that open the stop-loss sheet rather than their own dialog. */
+const SHEET: Partial<Record<PrimaryKind, StopSheetMode>> = {
+  MOVE_STOP: 'CUSTOM',
+  MOVE_STOP_BREAKEVEN: 'BREAKEVEN',
+  TRAIL_INSTRUCTION: 'INSTRUCTION',
+};
+
+type PrimaryKind = ActionKind | 'TRAIL_INSTRUCTION';
+
+const PRIMARY: { kind: PrimaryKind; label: string; icon: typeof Play; key?: string; variant?: 'primary' | 'danger' }[] =
   [
     { kind: 'ACTIVATE', label: 'Activate Trade', icon: Play, key: 'A', variant: 'primary' },
-    { kind: 'MOVE_STOP', label: 'Update Stop-Loss', icon: ShieldCheck, key: 'M' },
-    { kind: 'MOVE_STOP_BREAKEVEN', label: 'Stop to Breakeven', icon: Flag, key: 'E' },
-    { kind: 'TRAIL_STOP', label: 'Trail Stop', icon: TrendingUp, key: 'T' },
+    { kind: 'MOVE_STOP', label: 'Update SL / Trail SL', icon: ShieldCheck, key: 'M' },
+    { kind: 'MOVE_STOP_BREAKEVEN', label: 'Move SL to Entry', icon: Flag, key: 'E' },
+    { kind: 'TRAIL_INSTRUCTION', label: 'Trailing Instruction', icon: Navigation, key: 'I' },
+    { kind: 'TRAIL_STOP', label: 'Trail by Distance', icon: TrendingUp, key: 'T' },
     { kind: 'TARGET_HIT', label: 'Target Reached', icon: Target, key: 'H' },
     { kind: 'BOOK_PARTIAL', label: 'Book Partial', icon: BookCheck, key: 'P' },
     { kind: 'CLOSE', label: 'Close Trade', icon: CircleCheck, key: 'C', variant: 'primary' },
@@ -60,17 +75,24 @@ export default function AdminTradePage() {
         : 15_000,
   });
   const [action, setAction] = useState<{ kind: ActionKind; targetIndex?: number } | null>(null);
+  const [sheet, setSheet] = useState<StopSheetMode | null>(null);
   const [removing, setRemoving] = useState(false);
   const master = useMe().data?.isMasterAdmin === true;
   const putBack = useRestoreTrades();
   const data = trade.data;
-  const available = useMemo(() => (data?.allowedActions ?? []) as ActionKind[], [data?.allowedActions]);
+  const available = useMemo(() => (data?.allowedActions ?? []) as PrimaryKind[], [data?.allowedActions]);
+  const open = (kind: PrimaryKind) => {
+    const mode = SHEET[kind];
+    if (mode) setSheet(mode);
+    else setAction({ kind: kind as ActionKind });
+  };
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (
         action ||
+        sheet ||
         ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
         event.metaKey ||
         event.ctrlKey ||
@@ -80,12 +102,14 @@ export default function AdminTradePage() {
       const match = PRIMARY.find((p) => p.key?.toLowerCase() === event.key.toLowerCase() && available.includes(p.kind));
       if (match) {
         event.preventDefault();
-        setAction({ kind: match.kind });
+        const mode = SHEET[match.kind];
+        if (mode) setSheet(mode);
+        else setAction({ kind: match.kind as ActionKind });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [action, available]);
+  }, [action, available, sheet]);
 
   const back = (
     <Link
@@ -120,6 +144,7 @@ export default function AdminTradePage() {
         <div className="flex flex-wrap items-center gap-2">
           <DirectionBadge direction={t.direction} large />
           <h1 className="text-[22px] font-semibold tracking-tight">{t.symbol}</h1>
+          <TradeTypeBadge type={t.tradeType} />
           <StatusBadge status={t.status} />
           {t.priority === 'PRIORITY' && <Badge tone="update">Priority</Badge>}
         </div>
@@ -240,6 +265,14 @@ export default function AdminTradePage() {
               </div>
             </Card>
           )}
+          {!t.removal && (
+            <Card className="p-4 sm:p-5">
+              <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold">
+                <Images className="size-4 text-muted" aria-hidden /> Screenshots
+              </h2>
+              <AdminScreenshots tradeId={t.id} attachments={t.attachments} />
+            </Card>
+          )}
           <Card className="p-4 sm:p-5">
             <h2 className="mb-3 text-sm font-semibold">Timeline</h2>
             <Timeline
@@ -283,8 +316,8 @@ export default function AdminTradePage() {
                   <Button
                     key={kind}
                     variant={variant ?? 'secondary'}
-                    className="w-full justify-start whitespace-normal text-left leading-tight max-lg:px-2.5"
-                    onClick={() => setAction({ kind })}
+                    className="h-auto! min-h-10 w-full justify-start py-2 text-left leading-tight whitespace-normal! max-md:min-h-11 max-lg:px-2.5"
+                    onClick={() => open(kind)}
                   >
                     <Icon className="size-4" aria-hidden />
                     {label}
@@ -323,6 +356,9 @@ export default function AdminTradePage() {
           targetIndex={action.targetIndex}
           onClose={() => setAction(null)}
         />
+      )}
+      {sheet && t.stopLoss !== null && (
+        <StopLossSheet key={sheet} trade={t} initialMode={sheet} onClose={() => setSheet(null)} />
       )}
       {removing && <RemoveTradesDialog trades={[t]} onClose={() => setRemoving(false)} />}
     </>

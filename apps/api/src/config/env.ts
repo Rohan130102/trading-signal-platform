@@ -68,6 +68,11 @@ const schema = z
     RUN_WORKER_IN_API: flag(false),
     /** Per client IP, per API instance. A first line of defence; the reverse proxy should also limit. */
     RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(600),
+    /** Screenshots per trade, and the largest file accepted before it is re-encoded. */
+    ATTACHMENT_MAX_COUNT: z.coerce.number().int().min(1).max(20).default(6),
+    ATTACHMENT_MAX_MB: z.coerce.number().int().min(1).max(40).default(12),
+    /** Feedback a member may send per day, so a stuck button or a script cannot flood the inbox. */
+    FEEDBACK_PER_DAY: z.coerce.number().int().min(1).max(100).default(10),
     WORKER_POLL_MS: z.coerce.number().int().min(50).default(2000),
     /** How long a crashed worker's claim blocks a job. Must comfortably exceed a push timeout (10 s). */
     WORKER_LOCK_TIMEOUT_SECONDS: z.coerce.number().int().min(1).default(60),

@@ -22,11 +22,18 @@ export interface Palette {
   successSoft: string;
   stopSoft: string;
   neutralSoft: string;
+  /** The SignalEx gold, from the logo: brand touches and the main action, never data. */
+  gold: string;
+  goldSoft: string;
+  /** Trade types, outlined so they never read as BUY or SELL. */
+  scalping: string;
+  intraday: string;
+  swing: string;
 }
 
 export const dark: Palette = {
   scheme: 'dark',
-  bg: '#0B0D10',
+  bg: '#09090B',
   surface: '#13161B',
   raised: '#1A1E24',
   text: '#ECEEF1',
@@ -34,7 +41,7 @@ export const dark: Palette = {
   subtle: '#8A939E',
   line: 'rgba(255,255,255,0.08)',
   lineStrong: 'rgba(255,255,255,0.16)',
-  primary: '#ECEEF1',
+  primary: '#D4B06A',
   primaryText: '#0B0D10',
   buy: '#5AA9FF',
   sell: '#EE7AB6',
@@ -47,6 +54,11 @@ export const dark: Palette = {
   successSoft: 'rgba(63,207,142,0.13)',
   stopSoft: 'rgba(255,107,107,0.13)',
   neutralSoft: 'rgba(255,255,255,0.07)',
+  gold: '#D4B06A',
+  goldSoft: 'rgba(212,176,106,0.14)',
+  scalping: '#F59E3B',
+  intraday: '#8B9DFF',
+  swing: '#C08CFF',
 };
 
 export const light: Palette = {
@@ -72,6 +84,11 @@ export const light: Palette = {
   successSoft: 'rgba(11,122,75,0.10)',
   stopSoft: 'rgba(196,40,45,0.10)',
   neutralSoft: 'rgba(0,0,0,0.05)',
+  gold: '#8A6524',
+  goldSoft: 'rgba(138,101,36,0.10)',
+  scalping: '#A65400',
+  intraday: '#3846C4',
+  swing: '#7A3FC6',
 };
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;

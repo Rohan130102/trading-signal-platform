@@ -7,8 +7,6 @@ import {
   defaultTargetPoints,
   DomainError,
   type DraftInput,
-  entryLabel,
-  formatPrice,
   type InstrumentSpec,
   isUpcomingSignal,
   type NewClosure,
@@ -23,6 +21,9 @@ import {
   type TargetState,
   validateEntryAndTargets,
   validateSignalLevels,
+  entryMoneyLabel,
+  moneyLabel,
+  withTradeTypePrefix,
 } from '@signaldesk/domain';
 import type { z } from 'zod';
 import { AppError, notFound } from '../common/http.js';
@@ -188,6 +189,7 @@ export class TradesService {
           stopLoss,
           targets: targetState as unknown as Prisma.InputJsonValue,
           priority: input.priority,
+          tradeType: input.tradeType,
           commentary: input.commentary || null,
           templateId: template.id,
           usedDefaultLevels,
@@ -221,12 +223,12 @@ export class TradesService {
           ref,
           instrument: spec.symbol,
           direction: input.direction,
-          entry: entryLabel(spec, entry),
-          stop: stopLoss === null ? null : formatPrice(spec, stopLoss),
-          target1: targets[0] ? formatPrice(spec, targets[0]) : null,
-          target2: targets[1] ? formatPrice(spec, targets[1]) : null,
-          target3: targets[2] ? formatPrice(spec, targets[2]) : null,
-          targets: targets.map((t) => formatPrice(spec, t)).join(', '),
+          entry: entryMoneyLabel(spec, entry),
+          stop: stopLoss === null ? null : moneyLabel(spec, stopLoss),
+          target1: targets[0] ? moneyLabel(spec, targets[0]) : null,
+          target2: targets[1] ? moneyLabel(spec, targets[1]) : null,
+          target3: targets[2] ? moneyLabel(spec, targets[2]) : null,
+          targets: targets.map((t) => moneyLabel(spec, t)).join(', '),
           comment: input.commentary || null,
         };
         const rendered = this.templates.render(template, context);
@@ -237,7 +239,7 @@ export class TradesService {
           broadcast: true,
           priority: input.priority,
           tone: template.tone,
-          title: rendered.title,
+          title: withTradeTypePrefix(rendered.title, input.tradeType),
           body: rendered.body,
           templateId: template.id,
           actorId: actor.id,
@@ -251,6 +253,7 @@ export class TradesService {
             entryLow: entry.low,
             entryHigh: entry.high,
             priority: input.priority,
+            tradeType: input.tradeType,
             comment: input.commentary || null,
             after: {
               status: 'PUBLISHED',
@@ -276,6 +279,7 @@ export class TradesService {
               stopLoss,
               usedDefaultLevels,
               upcoming,
+              tradeType: input.tradeType,
               startedAs: active ? 'ACTIVE' : 'AWAITING_ENTRY',
               entryExpiresAt: entryExpiresAt?.toISOString() ?? null,
             },
@@ -342,7 +346,7 @@ export class TradesService {
         broadcast: false,
         priority: row.priority,
         tone: template?.tone ?? 'NEUTRAL',
-        title: rendered.title,
+        title: withTradeTypePrefix(rendered.title, row.tradeType),
         body: rendered.body,
         payload: event.payload,
         templateId: template?.id ?? null,
@@ -425,7 +429,8 @@ export class TradesService {
             broadcast: event.broadcast,
             priority: event.type === 'URGENT_INSTRUCTION' ? 'PRIORITY' : row.priority,
             tone: template?.tone ?? 'NEUTRAL',
-            title: rendered.title,
+            // Every alert about a typed trade says its type first, from the type as it stands after this change.
+            title: event.broadcast ? withTradeTypePrefix(rendered.title, decision.next.tradeType) : rendered.title,
             body: rendered.body,
             payload: event.payload,
             templateId: template?.id ?? null,
@@ -467,6 +472,9 @@ export class TradesService {
             executionQuantity: next.execution?.quantity ?? null,
             activatedAt: next.activatedAt ? new Date(next.activatedAt) : null,
             closedAt: next.closedAt ? new Date(next.closedAt) : null,
+            tradeType: next.tradeType ?? null,
+            // A trade that is no longer waiting for its entry cannot expire.
+            ...(state.status === 'PUBLISHED' && next.status !== 'PUBLISHED' ? { entryExpiresAt: null } : {}),
           },
         });
         await this.audit.record(
@@ -482,6 +490,9 @@ export class TradesService {
               version: next.version,
               before: snapshot(state),
               after: snapshot(next),
+              ...(state.tradeType !== next.tradeType
+                ? { tradeTypeFrom: state.tradeType ?? null, tradeTypeTo: next.tradeType ?? null }
+                : {}),
             } as unknown as Prisma.InputJsonValue,
             requestId: actor.requestId,
           },

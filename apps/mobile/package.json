@@ -11,7 +11,7 @@
     "test": "jest",
     "doctor": "expo-doctor",
     "export:check": "expo export --platform android --platform ios --output-dir dist",
-    "assets": "node scripts/generate-assets.mjs",
+    "assets": "node ../../scripts/brand-assets.mjs",
     "eas-build-post-install": "npm run build -w @signaldesk/domain --prefix ../.."
   },
   "dependencies": {
@@ -29,6 +29,7 @@
     "expo-device": "58.0.5",
     "expo-font": "58.0.12",
     "expo-haptics": "58.0.8",
+    "expo-image-picker": "~58.0.10",
     "expo-linking": "58.0.17",
     "expo-notifications": "58.1.9",
     "expo-router": "58.0.31",

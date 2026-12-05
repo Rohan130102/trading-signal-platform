@@ -37,6 +37,7 @@ export const TRADE_ACTIONS = [
   'MOVE_STOP',
   'MOVE_STOP_BREAKEVEN',
   'TRAIL_STOP',
+  'TRAIL_INSTRUCTION',
   'TARGET_HIT',
   'MODIFY_TARGETS',
   'BOOK_PARTIAL',
@@ -57,6 +58,8 @@ export const ACTION_FROM: Record<TradeAction, readonly TradeStatus[]> = {
   MOVE_STOP: LIVE,
   MOVE_STOP_BREAKEVEN: IN_POSITION,
   TRAIL_STOP: IN_POSITION,
+  /** Guidance about trailing, without a new stop-loss price. Only meaningful once a trade is running. */
+  TRAIL_INSTRUCTION: IN_POSITION,
   TARGET_HIT: IN_POSITION,
   MODIFY_TARGETS: LIVE,
   BOOK_PARTIAL: IN_POSITION,
@@ -111,6 +114,7 @@ export const EVENT_TYPES = [
   'URGENT_INSTRUCTION',
   'CORRECTION',
   'ANNOUNCEMENT',
+  'TRAIL_INSTRUCTION',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

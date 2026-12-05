@@ -158,7 +158,7 @@ export function EmailSettings({ canEdit, defaultTestTo }: { canEdit: boolean; de
         <Field
           testID="email-from-name"
           label="Sender name"
-          placeholder="SignalDesk"
+          placeholder="SignalEx"
           value={draft.fromName}
           error={issues.fromName}
           onChangeText={(fromName) => update({ fromName })}

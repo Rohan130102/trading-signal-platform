@@ -19,6 +19,9 @@ import {
   canon,
   type InstrumentSpec,
   singleEntry,
+  TRADE_TYPE_LABELS,
+  TRADE_TYPES,
+  type TradeType,
   validateSignalLevels,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -908,6 +911,7 @@ function CorrectForm({ frame, trade, run, pending, error }: Shared) {
   const [exitedAt, setExitedAt] = useState('');
   const [fees, setFees] = useState('');
   const [closeReason, setCloseReason] = useState<CloseReason | null>(null);
+  const [tradeType, setTradeType] = useState<TradeType | null>(null);
   const selected = currentClosures.find((closure) => closure.id === closureId);
   const activatedIso = activatedAt.trim() ? parseLocalTime(activatedAt) : undefined;
   const exitedIso = exitedAt.trim() ? parseLocalTime(exitedAt) : undefined;
@@ -937,6 +941,7 @@ function CorrectForm({ frame, trade, run, pending, error }: Shared) {
       exitedAt: exitedIso ?? undefined,
       fees: optional(fees),
       closeReason: closeReason ?? undefined,
+      tradeType: tradeType ?? undefined,
     });
   };
   return (
@@ -964,6 +969,24 @@ function CorrectForm({ frame, trade, run, pending, error }: Shared) {
         onChangeText={setReason}
         autoFocus
       />
+
+      <SectionTitle>Trade type</SectionTitle>
+      <T v="small" c="muted">
+        {trade.tradeType
+          ? `Now ${TRADE_TYPE_LABELS[trade.tradeType]}. Change it only if it was published under the wrong type.`
+          : 'Published before trade types existed. Set one only if you are sure of it.'}
+      </T>
+      <ChipRow>
+        {TRADE_TYPES.filter((t) => t !== trade.tradeType).map((t) => (
+          <Chip
+            key={t}
+            testID={`correct-type-${t}`}
+            label={TRADE_TYPE_LABELS[t]}
+            on={tradeType === t}
+            onPress={() => setTradeType((v) => (v === t ? null : t))}
+          />
+        ))}
+      </ChipRow>
 
       <SectionTitle>Published levels</SectionTitle>
       <Row>

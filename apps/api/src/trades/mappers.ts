@@ -16,6 +16,7 @@ import {
   type TradeSummary,
 } from '@signaldesk/domain';
 import { Prisma, str } from '../db/prisma.service.js';
+import { NO_EXTRAS, type TradeExtras } from './trade-extras.js';
 
 type EventRow = Prisma.SignalEventGetPayload<object>;
 type ClosureRow = Prisma.TradeClosureGetPayload<object>;
@@ -110,6 +111,7 @@ export function toTradeState(row: TradeRow & { closures: ClosureRow[] }): TradeS
     publishedAt: row.publishedAt?.toISOString() ?? null,
     activatedAt: row.activatedAt?.toISOString() ?? null,
     closedAt: row.closedAt?.toISOString() ?? null,
+    tradeType: row.tradeType ?? null,
     closures: row.closures.filter((c) => c.supersededByEventId === null).map(toClosureState),
   };
 }
@@ -119,7 +121,8 @@ export type TradeWithLast = TradeRow & {
   _count?: { events: number };
 };
 
-export function toTradeSummary(row: TradeWithLast): TradeSummary {
+/** Pass the extras read for the page (see TradeExtrasService); without them the card shows none. */
+export function toTradeSummary(row: TradeWithLast, extras: TradeExtras = NO_EXTRAS): TradeSummary {
   const spec = row.instrumentSpec as unknown as InstrumentSpec;
   const last = row.events?.[0];
   return {
@@ -150,6 +153,10 @@ export function toTradeSummary(row: TradeWithLast): TradeSummary {
     lastEventAt: last?.createdAt.toISOString() ?? null,
     lastEventTitle: last?.title ?? null,
     updatesCount: Math.max(0, (row._count?.events ?? 1) - 1),
+    tradeType: row.tradeType ?? null,
+    stopUpdatedAt: extras.stopUpdatedAt,
+    latestInstruction: extras.latestInstruction,
+    attachmentCount: extras.attachmentCount,
   };
 }
 

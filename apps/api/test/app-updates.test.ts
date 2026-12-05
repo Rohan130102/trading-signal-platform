@@ -31,7 +31,7 @@ function publishUpdate(folder: string, runtime = RUNTIME, extra: { rollback?: bo
   mkdirSync(join(dir, 'assets'), { recursive: true });
   writeFileSync(join(dir, bundlePath), bundle);
   writeFileSync(join(dir, imagePath), image);
-  const config = { name: 'SignalDesk Preview', version: '1.0.0', extra: { variant: 'preview', androidPush: true } };
+  const config = { name: 'SignalEx Preview', version: '1.0.0', extra: { variant: 'preview', androidPush: true } };
   writeFileSync(join(dir, 'expoConfig.json'), JSON.stringify(config));
   writeFileSync(
     join(dir, 'metadata.json'),

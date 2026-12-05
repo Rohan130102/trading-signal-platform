@@ -8,9 +8,9 @@ const variant = process.env.APP_VARIANT ?? 'development';
 const isProduction = variant === 'production';
 const isDevelopment = variant === 'development';
 const suffix = isProduction ? '' : isDevelopment ? '.dev' : '.preview';
-const name = isProduction ? 'SignalDesk' : isDevelopment ? 'SignalDesk Dev' : 'SignalDesk Preview';
+const name = isProduction ? 'SignalEx' : isDevelopment ? 'SignalEx Dev' : 'SignalEx Preview';
 const identifier = `${process.env.APP_BUNDLE_ID ?? 'com.signaldesk.app'}${suffix}`;
-const background = '#0B0D10';
+const background = '#070709';
 
 /**
  * Over-the-air updates come from the build's own server, signed with the key whose certificate is in
@@ -72,6 +72,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'android.permission.SYSTEM_ALERT_WINDOW',
       'android.permission.RECORD_AUDIO',
       'android.permission.READ_PHONE_STATE',
+      // Screenshots are chosen through the system photo picker, which needs no access to the whole library.
+      'android.permission.CAMERA',
+      'android.permission.READ_MEDIA_IMAGES',
+      'android.permission.READ_MEDIA_VIDEO',
+      'android.permission.READ_MEDIA_AUDIO',
     ],
     ...(process.env.GOOGLE_SERVICES_FILE ? { googleServicesFile: process.env.GOOGLE_SERVICES_FILE } : {}),
   },
@@ -79,13 +84,22 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     // Nothing here uses biometrics, so the app should not declare that it might.
     ['expo-secure-store', { faceIDPermission: false }],
-    ['expo-splash-screen', { image: './assets/splash.png', imageWidth: 180, backgroundColor: background }],
+    ['expo-splash-screen', { image: './assets/splash.png', imageWidth: 240, backgroundColor: background }],
     [
       'expo-notifications',
       {
         icon: './assets/notification-icon.png',
-        color: '#5AA9FF',
+        color: '#D4B06A',
         mode: isProduction ? 'production' : 'development',
+      },
+    ],
+    // Administrators attach chart screenshots to trades, and members may add one to feedback. Photos only.
+    [
+      'expo-image-picker',
+      {
+        photosPermission: 'SignalEx opens your photos only when you choose a screenshot to attach.',
+        cameraPermission: false,
+        microphonePermission: false,
       },
     ],
     // Cleartext is for a development build talking to this computer. Every other build must use HTTPS.

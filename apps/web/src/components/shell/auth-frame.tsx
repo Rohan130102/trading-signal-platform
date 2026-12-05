@@ -63,7 +63,7 @@ export function AuthFrame({
   focused?: boolean;
 }) {
   const info = usePublicInfo();
-  const name = info.data?.serviceName ?? 'SignalDesk';
+  const name = info.data?.serviceName ?? 'SignalEx';
 
   const card = (
     <section className="rounded-2xl border border-line bg-surface p-5 shadow-float sm:p-7">

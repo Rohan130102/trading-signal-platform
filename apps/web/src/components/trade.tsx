@@ -14,10 +14,21 @@ import {
   type TradeSummary,
 } from '@signaldesk/domain';
 import { clsx } from 'clsx';
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, Circle, Megaphone, Siren } from 'lucide-react';
+import {
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  Circle,
+  Images,
+  Megaphone,
+  Navigation,
+  Siren,
+} from 'lucide-react';
 import Link from 'next/link';
 import { type ReactNode, useSyncExternalStore } from 'react';
 import { formatClock, formatDateTime, formatFull, formatRelative, percent, signedPoints } from '@/lib/format';
+import { InstructionNote, TradeTypeBadge } from './trade-extras';
 import { Badge } from './ui';
 
 export function DirectionBadge({ direction, large }: { direction: Direction; large?: boolean }) {
@@ -154,6 +165,7 @@ export function Levels({
   targets,
   stopLoss,
   originalStopLoss,
+  hideStop,
 }: {
   precision: number;
   entryLow?: string;
@@ -163,6 +175,8 @@ export function Levels({
   /** Null for an upcoming trade: it has no stop-loss or target until it is activated. */
   stopLoss: string | null;
   originalStopLoss?: string | null;
+  /** The stop-loss is shown on its own nearby (the trade page's stop-loss panel). */
+  hideStop?: boolean;
 }) {
   const fmt = (v: string) => formatPrice({ pricePrecision: precision }, v);
   const moved = originalStopLoss != null && stopLoss !== null && originalStopLoss !== stopLoss;
@@ -174,15 +188,15 @@ export function Levels({
           value={entryType === 'RANGE' ? `${fmt(entryLow)} – ${fmt(entryHigh as string)}` : fmt(entryLow)}
         />
       )}
-      {stopLoss !== null && (
+      {stopLoss !== null && !hideStop && (
         <PriceCell
-          label={moved ? 'Stop-loss (now)' : 'Stop-loss'}
+          label={moved ? 'Current stop-loss' : 'Stop-loss'}
           value={fmt(stopLoss)}
           tone="stop"
           note={
             moved ? (
               <>
-                was <span className="num">{fmt(originalStopLoss as string)}</span>
+                Original <span className="num line-through decoration-1">{fmt(originalStopLoss as string)}</span>
               </>
             ) : undefined
           }
@@ -211,11 +225,7 @@ function ChangeLine({ event }: { event: FeedEvent }) {
     return (
       <p className="text-[15px]">
         <span className="text-muted">
-          {p.stopKind === 'TRAIL'
-            ? 'Trail stop-loss '
-            : p.stopKind === 'BREAKEVEN'
-              ? 'Stop-loss to breakeven '
-              : 'Stop-loss '}
+          {p.stopKind === 'TRAIL' ? 'SL trailed ' : p.stopKind === 'BREAKEVEN' ? 'SL moved to entry ' : 'SL updated '}
         </span>
         <span className="num text-muted line-through decoration-1">{fmt(p.previousStop)}</span>
         {arrow}
@@ -270,6 +280,14 @@ function ChangeLine({ event }: { event: FeedEvent }) {
         targets={p.activatedTargets.map((price, i) => ({ index: i + 1, price, status: 'OPEN' as const }))}
         stopLoss={p.activatedStop}
       />
+    );
+  }
+  if (event.type === 'TRAIL_INSTRUCTION' && p.message) {
+    return (
+      <p className="whitespace-pre-line text-[15px] leading-relaxed">
+        <Navigation className="mr-1.5 inline size-3.5 -translate-y-px text-gold" aria-hidden />
+        {p.message}
+      </p>
     );
   }
   if (event.type === 'URGENT_INSTRUCTION' || event.type === 'ANNOUNCEMENT') {
@@ -337,6 +355,7 @@ export function FeedCard({ event, fresh }: { event: FeedEvent; fresh?: boolean }
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {direction && <DirectionBadge direction={direction} large={isNew} />}
           <span className={clsx('font-semibold', isNew ? 'text-[17px]' : 'text-[15px]')}>{p.symbol}</span>
+          {isNew && <TradeTypeBadge type={p.tradeType} />}
           {!isNew && event.tradeStatus && <StatusBadge status={event.tradeStatus} />}
           {isNew && event.tradeStatus && event.tradeStatus !== 'PUBLISHED' && (
             <StatusBadge status={event.tradeStatus} />
@@ -361,9 +380,10 @@ export function FeedCard({ event, fresh }: { event: FeedEvent; fresh?: boolean }
       {!isNew && event.category !== 'ANNOUNCEMENT' && (
         <div className="mt-2">
           <ChangeLine event={event} />
-          {event.type !== 'CORRECTION' && event.type !== 'URGENT_INSTRUCTION' && !hasChangeLine(event) && (
-            <p className="text-[15px] font-medium">{event.title}</p>
-          )}
+          {event.type !== 'CORRECTION' &&
+            event.type !== 'URGENT_INSTRUCTION' &&
+            event.type !== 'TRAIL_INSTRUCTION' &&
+            !hasChangeLine(event) && <p className="text-[15px] font-medium">{event.title}</p>}
         </div>
       )}
       {p.comment && <p className="mt-2 whitespace-pre-line text-sm text-muted">{p.comment}</p>}
@@ -387,7 +407,14 @@ export function FeedCard({ event, fresh }: { event: FeedEvent; fresh?: boolean }
 }
 
 function hasChangeLine(event: FeedEvent): boolean {
-  return ['STOP_MOVED', 'TARGET_HIT', 'TARGETS_MODIFIED', 'PARTIAL_BOOKED', 'TRADE_CLOSED'].includes(event.type);
+  return [
+    'STOP_MOVED',
+    'TARGET_HIT',
+    'TARGETS_MODIFIED',
+    'PARTIAL_BOOKED',
+    'TRADE_CLOSED',
+    'TRAIL_INSTRUCTION',
+  ].includes(event.type);
 }
 
 export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }) {
@@ -402,6 +429,7 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
       <div className="flex flex-wrap items-center gap-2">
         <DirectionBadge direction={trade.direction} large />
         <span className="text-[17px] font-semibold">{trade.symbol}</span>
+        <TradeTypeBadge type={trade.tradeType} />
         {trade.stopLoss === null && trade.status === 'PUBLISHED' ? (
           <Badge tone="update">Awaiting activation</Badge>
         ) : (
@@ -421,9 +449,26 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
           originalStopLoss={trade.originalStopLoss}
         />
       </div>
+      {trade.latestInstruction && (
+        <div className="mt-3">
+          <InstructionNote instruction={trade.latestInstruction} compact />
+        </div>
+      )}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line pt-2.5 text-[13px] text-muted">
         <span className="min-w-0 truncate">{trade.updatesCount > 0 ? trade.lastEventTitle : 'No updates yet'}</span>
-        {trade.lastEventAt && <Time iso={trade.lastEventAt} />}
+        <span className="flex items-center gap-3">
+          {trade.attachmentCount > 0 && (
+            <span
+              className="inline-flex items-center gap-1 text-xs text-muted"
+              title={`${trade.attachmentCount} screenshot${trade.attachmentCount === 1 ? '' : 's'}`}
+            >
+              <Images className="size-3.5" aria-hidden />
+              <span className="num">{trade.attachmentCount}</span>
+              <span className="sr-only">screenshots</span>
+            </span>
+          )}
+          {trade.lastEventAt && <Time iso={trade.lastEventAt} />}
+        </span>
       </div>
     </Link>
   );

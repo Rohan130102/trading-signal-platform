@@ -41,7 +41,7 @@ export function decideDeviceBinding(input: {
 
 export const DEVICE_BOUND_MESSAGE =
   'This phone is already registered to another account. Ask your administrator to release it, then sign in again.';
-export const APP_UPDATE_REQUIRED_MESSAGE = 'Update SignalDesk to the latest version to sign in on this phone.';
+export const APP_UPDATE_REQUIRED_MESSAGE = 'Update SignalEx to the latest version to sign in on this phone.';
 
 export const releaseDeviceSchema = z.strictObject({
   reason: z.string().trim().min(3, 'Say why, for the audit log').max(300),

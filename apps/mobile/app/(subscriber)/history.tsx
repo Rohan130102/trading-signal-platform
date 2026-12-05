@@ -16,7 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { FilterBar, useInstruments, useSavedFilter } from '@/filters';
 import { api, queryString } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
-import { DirectionBadge, StatusBadge } from '@/trade';
+import { DirectionBadge, StatusBadge, TradeTypeBadge } from '@/trade';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
 import {
@@ -235,6 +235,7 @@ export default function History() {
             <View style={styles.identity}>
               <DirectionBadge direction={item.direction} />
               <T v="strong">{item.symbol}</T>
+              <TradeTypeBadge type={item.tradeType} />
               <StatusBadge status={item.status} />
               {item.hidden && (
                 <Badge tone="neutral" icon="eye-off-outline">

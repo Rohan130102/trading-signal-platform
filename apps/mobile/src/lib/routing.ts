@@ -34,13 +34,13 @@ export function gateRedirect(state: SessionPhase, segments: readonly string[]): 
   if (step) return first === '(auth)' && segments[1] === step ? null : `/${step}`;
 
   if (me.role === 'ADMIN') {
-    if (first === '(admin)' || first === 'admin' || first === 'compose') return null;
+    if (first === '(admin)' || first === 'admin' || first === 'compose' || first === 'shots') return null;
     if (first === 'trades' && segments[1]) return `/admin/trades/${segments[1]}`;
     return '/dashboard';
   }
   // Signed in without access: the status screen, or the welcome straight after sign-up.
   if (!me.access.allowed) return first === 'access-ended' || first === 'welcome' ? null : '/access-ended';
-  if (first === '(subscriber)' || first === 'trades' || first === 'onboarding') return null;
+  if (first === '(subscriber)' || first === 'trades' || first === 'onboarding' || first === 'shots') return null;
   return '/feed';
 }
 
