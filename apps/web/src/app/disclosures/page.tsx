@@ -1,14 +1,19 @@
 import type { Metadata } from 'next';
 import { PublicFooter, PublicHeader } from '@/components/shell/public-header';
 import { getPublicInfo } from '@/lib/public-info';
+import { visitorOf } from '@/lib/visitor';
 
 export const metadata: Metadata = { title: 'Risk disclosure and privacy' };
 
-export default async function DisclosuresPage() {
-  const info = await getPublicInfo();
+export default async function DisclosuresPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ from?: string | string[] }>;
+}) {
+  const [info, visitor] = await Promise.all([getPublicInfo(), searchParams.then((q) => visitorOf(q.from))]);
   return (
     <div className="flex min-h-dvh flex-col">
-      <PublicHeader name={info.serviceName} signupOpen={info.signupOpen} />
+      <PublicHeader name={info.serviceName} signupOpen={info.signupOpen} visitor={visitor} />
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 pt-6 sm:px-6">
         <h1 className="text-[28px] font-semibold tracking-tight">Risk disclosure and privacy</h1>
         <section className="mt-6">
@@ -34,6 +39,7 @@ export default async function DisclosuresPage() {
         legalEntityName={info.legalEntityName}
         supportContact={info.supportContact}
         results={info.publicResultsAvailable}
+        visitor={visitor}
       />
     </div>
   );

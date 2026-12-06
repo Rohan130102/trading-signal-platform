@@ -1,7 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { generate } from 'otplib';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { act, activeTrade, admin, Client, ctx, newSubscriber, PASSWORD, publish, uniqueId } from './helpers.js';
+import {
+  act,
+  activeTrade,
+  admin,
+  Client,
+  ctx,
+  newSubscriber,
+  nextEntry,
+  PASSWORD,
+  publish,
+  uniqueId,
+} from './helpers.js';
 
 /* Taking a trade off the list on the public About Us page, and putting it back. Every public figure keeps
  * counting it, so leaving a losing trade off the list never improves the results. */
@@ -160,5 +171,92 @@ describe('the list on the public About Us page', () => {
     expect(refused.status).toBe(409);
     expect(refused.body.error.code).toBe('NOT_ON_PUBLIC_RECORD');
     expect((await admin().get(`/admin/trades/${trade.id}`)).body.publicUnlisting).toBeNull();
+  });
+});
+
+interface Group {
+  key: string | null;
+  signals: number;
+  wins: number;
+  losses: number;
+  breakevens: number;
+  measured: number;
+}
+interface Bucket {
+  start: string;
+  wins: number;
+  losses: number;
+  breakevens: number;
+}
+
+describe('charts and filters on the public About Us page', () => {
+  it('splits the same figures by week or month, direction, type and instrument, and filters by direction', async () => {
+    const entry = nextEntry();
+    const sell = await activeTrade({
+      entry,
+      direction: 'SELL',
+      tradeType: 'SWING',
+      targets: [String(entry - 150)],
+      stopLoss: String(entry + 180),
+    });
+    const closed = await act(sell, 'CLOSE', {
+      exitPrice: String(entry - 150),
+      basis: 'HYPOTHETICAL_OUTCOME',
+      reason: 'TARGET_ACHIEVED',
+      confirm: true,
+    });
+    expect(closed.status).toBe(201);
+    const loss = await losingTrade();
+    const gated = await openRecord();
+
+    const all = (await gated.get('/public/performance')).body;
+    // The timeline adds up to exactly the results.
+    const sum = (k: keyof Omit<Bucket, 'start'>) => (all.timeline.buckets as Bucket[]).reduce((a, b) => a + b[k], 0);
+    expect(['WEEK', 'MONTH']).toContain(all.timeline.granularity);
+    expect([sum('wins'), sum('losses'), sum('breakevens')]).toEqual([
+      all.results.wins,
+      all.results.losses,
+      all.results.breakevens,
+    ]);
+    // Every signal is in exactly one direction and one type group, counted the same way as the whole record.
+    for (const groups of [all.byDirection, all.byTradeType] as Group[][]) {
+      expect(groups.reduce((a, g) => a + g.signals, 0)).toBe(all.counts.total);
+      expect(groups.reduce((a, g) => a + g.wins, 0)).toBe(all.results.wins);
+      expect(groups.reduce((a, g) => a + g.losses, 0)).toBe(all.results.losses);
+    }
+    expect((all.byDirection as Group[]).map((g) => g.key)).toEqual(['BUY', 'SELL']);
+    expect((all.byTradeType as Group[]).some((g) => g.key === 'SWING')).toBe(true);
+
+    // One running total per instrument, the same as the single-instrument chart.
+    const symbol = await gated.get(`/public/performance?symbol=${encodeURIComponent(loss.symbol)}`);
+    const line = (all.runningByInstrument as { symbol: string; points: { ref: string; total: string }[] }[]).find(
+      (r) => r.symbol === loss.symbol,
+    );
+    expect(line?.points).toEqual(symbol.body.running);
+    expect(line?.points.map((p) => p.ref)).toContain(loss.ref);
+
+    // A trade taken off the list keeps its step but loses its name, here too.
+    expect(
+      (await admin().post('/admin/public-record/unlist', { tradeId: loss.id, reason: 'Testing the charts' })).status,
+    ).toBe(200);
+    const unlisted = (await gated.get('/public/performance')).body;
+    const after = (unlisted.runningByInstrument as { symbol: string; points: { ref: string; total: string }[] }[]).find(
+      (r) => r.symbol === loss.symbol,
+    );
+    expect(after?.points).toHaveLength(line?.points.length ?? -1);
+    expect(after?.points.map((p) => p.ref)).not.toContain(loss.ref);
+    expect(unlisted.timeline).toEqual(all.timeline);
+    expect(unlisted.byDirection).toEqual(all.byDirection);
+
+    // The direction filter narrows every figure to that direction's signals.
+    const sells = (await gated.get('/public/performance?direction=SELL')).body;
+    const sellGroup = (all.byDirection as Group[]).find((g) => g.key === 'SELL');
+    expect(sells.counts.total).toBe(sellGroup?.signals);
+    expect(sells.results.wins).toBe(sellGroup?.wins);
+    expect((sells.records as { direction: string }[]).every((r) => r.direction === 'SELL')).toBe(true);
+    expect(refs(sells)).toContain(sell.ref);
+    expect(refs(sells)).not.toContain(loss.ref);
+    expect((sells.byDirection as Group[]).map((g) => g.key)).toEqual(['SELL']);
+    expect((await gated.get('/public/performance?direction=SIDEWAYS')).status).toBe(422);
   });
 });

@@ -5,6 +5,9 @@ import {
   computeClosureResult,
   computePerformanceStats,
   type ReportTrade,
+  resultsBy,
+  resultsTimeline,
+  runningTotals,
   type StatsTrade,
   summarizePerformance,
   type TradeAggregate,
@@ -380,5 +383,123 @@ describe('one performance report', () => {
       trade('CLOSED', result('WIN', '10')),
     ]);
     expect(report.results).toMatchObject({ wins: 1, breakevens: 1, measured: 2, winRate: '0.5' });
+  });
+});
+
+describe('charts and breakdowns on the public record', () => {
+  const result = (outcome: TradeAggregate['outcome'], points: string | null): TradeAggregate => ({
+    basis: 'HYPOTHETICAL_OUTCOME',
+    closedFraction: '1',
+    averageExit: null,
+    weightedPriceMove: points,
+    weightedPoints: points,
+    grossPnl: null,
+    netPnl: null,
+    fees: null,
+    outcome,
+  });
+  let n = 0;
+  const trade = (
+    status: string,
+    aggregate: TradeAggregate | null,
+    finishedAt: string | null,
+    extra: Partial<ReportTrade> = {},
+  ): ReportTrade => ({ status, aggregate, symbol: 'XAU/USD', ref: `C-${(n += 1)}`, finishedAt, ...extra });
+
+  it('puts each result in the week it finished on the desk’s calendar, with quiet weeks as empty buckets', () => {
+    const trades = [
+      // Sunday 20:00 UTC is already Monday 01:30 in Kolkata: the next week there.
+      trade('CLOSED', result('WIN', '10'), '2026-11-01T20:00:00Z'),
+      trade('CLOSED', result('LOSS', '-5'), '2026-11-02T06:00:00Z'),
+      trade('CLOSED', result('BREAKEVEN', '0'), '2026-10-28T06:00:00Z'),
+      trade('CLOSED', result('WIN', '7'), '2026-11-18T06:00:00Z'),
+      // Not measured: never in a bucket.
+      trade('CLOSED', result('UNRESOLVED', null), '2026-11-04T06:00:00Z'),
+      trade('CANCELLED', null, '2026-11-05T06:00:00Z'),
+      trade('ACTIVE', null, null),
+    ];
+    const timeline = resultsTimeline(trades, 'Asia/Kolkata');
+    expect(timeline.granularity).toBe('WEEK');
+    expect(timeline.buckets).toEqual([
+      { start: '2026-10-26', wins: 0, losses: 0, breakevens: 1 },
+      { start: '2026-11-02', wins: 1, losses: 1, breakevens: 0 },
+      { start: '2026-11-09', wins: 0, losses: 0, breakevens: 0 },
+      { start: '2026-11-16', wins: 1, losses: 0, breakevens: 0 },
+    ]);
+    // In UTC the Sunday trade stays in the earlier week.
+    expect(resultsTimeline(trades, 'UTC').buckets[0]).toEqual({
+      start: '2026-10-26',
+      wins: 1,
+      losses: 0,
+      breakevens: 1,
+    });
+  });
+
+  it('adds up to exactly the record’s results', () => {
+    const trades = [
+      trade('CLOSED', result('WIN', '10'), '2026-01-05T06:00:00Z'),
+      trade('CLOSED', result('LOSS', '-5'), '2026-03-09T06:00:00Z'),
+      trade('CLOSED', result('WIN', '3'), '2026-07-20T06:00:00Z'),
+      trade('CLOSED', result('BREAKEVEN', '0'), '2026-07-21T06:00:00Z'),
+    ];
+    const timeline = resultsTimeline(trades, 'Asia/Kolkata');
+    const results = summarizePerformance(trades).results;
+    const sum = (k: 'wins' | 'losses' | 'breakevens') => timeline.buckets.reduce((a, b) => a + b[k], 0);
+    expect([sum('wins'), sum('losses'), sum('breakevens')]).toEqual([results.wins, results.losses, results.breakevens]);
+    // More than 16 weeks: months, January to July with the empty months in between.
+    expect(timeline.granularity).toBe('MONTH');
+    expect(timeline.buckets.map((b) => b.start)).toEqual([
+      '2026-01-01',
+      '2026-02-01',
+      '2026-03-01',
+      '2026-04-01',
+      '2026-05-01',
+      '2026-06-01',
+      '2026-07-01',
+    ]);
+  });
+
+  it('has no buckets when nothing has a result yet', () => {
+    expect(resultsTimeline([trade('ACTIVE', null, null)], 'Asia/Kolkata')).toEqual({
+      granularity: 'WEEK',
+      buckets: [],
+    });
+  });
+
+  it('splits by direction and type with the same counting as the whole record, in a fixed order', () => {
+    const trades = [
+      trade('CLOSED', result('WIN', '10'), '2026-11-02T06:00:00Z', { direction: 'SELL', tradeType: 'SWING' }),
+      trade('CLOSED', result('LOSS', '-5'), '2026-11-03T06:00:00Z', { direction: 'BUY', tradeType: null }),
+      trade('CLOSED', result('WIN', '4'), '2026-11-04T06:00:00Z', { direction: 'BUY', tradeType: 'SWING' }),
+      trade('CANCELLED', null, null, { direction: 'BUY', tradeType: 'INTRADAY' }),
+    ];
+    const byDirection = resultsBy(trades, (t) => t.direction ?? null, ['BUY', 'SELL']);
+    expect(byDirection).toEqual([
+      { key: 'BUY', signals: 3, winRate: '0.5', wins: 1, losses: 1, breakevens: 0, measured: 2 },
+      { key: 'SELL', signals: 1, winRate: '1', wins: 1, losses: 0, breakevens: 0, measured: 1 },
+    ]);
+    const byType = resultsBy(trades, (t) => t.tradeType ?? null, ['SCALPING', 'INTRADAY', 'SWING', null]);
+    // No scalping trades: no group. Intraday was cancelled: a group with no win rate.
+    expect(byType.map((g) => [g.key, g.signals, g.measured, g.winRate])).toEqual([
+      ['INTRADAY', 1, 0, null],
+      ['SWING', 2, 2, '1'],
+      [null, 1, 1, '0'],
+    ]);
+  });
+
+  it('keeps a running total per instrument, each in its own points', () => {
+    const trades = [
+      trade('CLOSED', result('WIN', '150.5'), '2026-11-04T00:00:00Z'),
+      trade('CLOSED', result('LOSS', '-50.25'), '2026-11-02T00:00:00Z'),
+      trade('CLOSED', result('WIN', '2300'), '2026-11-03T00:00:00Z', { symbol: 'BTC/USD' }),
+      trade('CLOSED', result('UNRESOLVED', null), '2026-11-05T00:00:00Z', { symbol: 'BTC/USD' }),
+      trade('ACTIVE', null, null, { symbol: 'ETH/USD' }),
+    ];
+    const totals = runningTotals(trades);
+    expect(totals.map((t) => [t.symbol, t.points.map((p) => p.total)])).toEqual([
+      ['BTC/USD', ['2300']],
+      ['ETH/USD', []],
+      ['XAU/USD', ['-50.25', '100.25']],
+    ]);
   });
 });

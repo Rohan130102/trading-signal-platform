@@ -38,6 +38,12 @@
      Not --success/--stop: red and green fail that check here, and blue already means BUY. */
   --chart-win: #2fa3b8;
   --chart-loss: #e8674a;
+  /* Breakeven: the neutral midpoint between the pair. Below 3:1 on --surface, so every chart using it has labels and a
+     table view. Label inks inside each fill, picked by the fill's luminance. */
+  --chart-even: #5b616b;
+  --chart-win-ink: #0b0d10;
+  --chart-loss-ink: #0b0d10;
+  --chart-even-ink: #ffffff;
 }
 
 :root[data-theme='light'] {
@@ -71,6 +77,10 @@
   --shadow: 0 8px 30px rgb(0 0 0 / 12%);
   --chart-win: #00809c;
   --chart-loss: #c8402a;
+  --chart-even: #a3a9b2;
+  --chart-win-ink: #ffffff;
+  --chart-loss-ink: #ffffff;
+  --chart-even-ink: #0b0d10;
 }
 
 @theme inline {

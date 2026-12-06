@@ -588,6 +588,8 @@ export const performanceQuery = z.object({
   symbol: z.string().trim().max(24).optional(),
   /** Every trade of that type in the period. Trades without a type are counted only when no type is chosen. */
   tradeType: z.enum(TRADE_TYPES).optional(),
+  /** Only buy signals, or only sell signals. A filter on what was published, never on how a trade turned out. */
+  direction: z.enum(DIRECTIONS).optional(),
   /** Regular and positional trades have separate records, never combined. Trial trades are never counted. */
   category: z.enum(TRADE_CATEGORIES).default(DEFAULT_TRADE_CATEGORY),
 });

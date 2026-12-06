@@ -498,6 +498,31 @@ test('public performance stays closed, and the configuration screen says why', a
   await expect(page.getByText('Win rate')).toHaveCount(0);
 });
 
+test('About Us offers no sign-in to someone signed in, or to someone who came from the app', async ({
+  page,
+  browser,
+}) => {
+  const site = page.getByRole('navigation', { name: 'Site' });
+  for (const path of ['/about', '/']) {
+    await page.goto(path);
+    await expect(site.getByRole('link', { name: 'Dashboard' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Log In' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Create Account' })).toHaveCount(0);
+  }
+  await expect(page.getByRole('link', { name: 'Open the dashboard' })).toBeVisible();
+
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const visitor = await context.newPage();
+  await visitor.goto('/about');
+  await expect(visitor.getByRole('navigation', { name: 'Site' }).getByRole('link', { name: 'Log In' })).toBeVisible();
+  // The phone app opens About Us with from=app: its person is signed in there, so nothing offers to sign in.
+  await visitor.goto('/about?from=app');
+  await expect(visitor.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(visitor.getByRole('link', { name: 'Log In' })).toHaveCount(0);
+  await expect(visitor.getByRole('link', { name: 'Create Account' })).toHaveCount(0);
+  await context.close();
+});
+
 test('the Master Admin sets platform rules and registers administrators', async ({ page }) => {
   await page.goto('/admin/settings');
   await expect(page.getByRole('heading', { name: 'Configuration' })).toBeVisible();

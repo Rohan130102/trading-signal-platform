@@ -67,7 +67,8 @@ export default function About() {
               variant="ghost"
               icon="open-outline"
               label="Performance record (opens in your browser)"
-              onPress={() => void Linking.openURL(`${site}/about#performance`)}
+              // from=app: the person is signed in to the app, so the page offers no sign-in or sign-up.
+              onPress={() => void Linking.openURL(`${site}/about?from=app#performance`)}
             />
           ) : null}
         </>
