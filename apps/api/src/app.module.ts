@@ -49,6 +49,8 @@ import { TemplatesController } from './templates/templates.controller.js';
 import { TemplatesService } from './templates/templates.service.js';
 import { TradeArchiveController } from './trades/archive.controller.js';
 import { TradeArchiveService } from './trades/archive.service.js';
+import { PublicListingController } from './trades/public-listing.controller.js';
+import { PublicListingService } from './trades/public-listing.service.js';
 import { TradeRemovalController } from './trades/removal.controller.js';
 import { TradeRemovalService } from './trades/removal.service.js';
 import { EventStore } from './trades/event-store.js';
@@ -70,6 +72,7 @@ export const CONTROLLERS = [
   AdminFeedbackController,
   TradeArchiveController,
   TradeRemovalController,
+  PublicListingController,
   AdminsController,
   AnnouncementsController,
   DevicesController,
@@ -99,6 +102,7 @@ const SERVICES = [
   FeedService,
   TradeArchiveService,
   TradeRemovalService,
+  PublicListingService,
   AdminsService,
   TemplatesService,
   TradesService,

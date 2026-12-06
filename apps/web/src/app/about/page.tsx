@@ -36,7 +36,7 @@ const PRINCIPLES = [
   {
     icon: ScrollText,
     title: 'Every outcome counts',
-    body: 'Losing trades stay in the record. A trade taken off subscriber screens is still counted in every figure on this page.',
+    body: 'Losing trades stay in the record. A trade taken off subscriber screens or left off the list below is still counted in every figure on this page.',
   },
   {
     icon: Lock,
@@ -141,9 +141,10 @@ export default async function AboutPage() {
             <>
               <p className="mt-1 max-w-3xl text-sm text-muted">
                 Every signal published, measured from its entry. Each trade appears here by itself when it finishes,
-                whatever the outcome; signals cancelled or expired before entry are listed but not measured. These
-                figures describe the signals, not any subscriber&rsquo;s returns: fills, timing, position size and costs
-                differ from person to person. Past results do not indicate future results.
+                whatever the outcome; signals cancelled or expired before entry are listed but not measured. The desk
+                may leave a signal off the list, but every figure still counts it. These figures describe the signals,
+                not any subscriber&rsquo;s returns: fills, timing, position size and costs differ from person to person.
+                Past results do not indicate future results.
               </p>
               <div className="mt-5">
                 <PerformanceTabs initial={results} />

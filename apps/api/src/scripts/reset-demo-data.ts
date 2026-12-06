@@ -33,6 +33,7 @@ export const CLEARED_TABLES = [
   'user_hidden_items',
   'trade_archives',
   'trade_removals',
+  'trade_public_unlistings',
   'trade_execution_records',
   'trade_closures',
   'announcements',

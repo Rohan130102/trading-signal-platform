@@ -206,6 +206,7 @@ model User {
   devicesReleased   DeviceBinding[]             @relation("DeviceBindingReleasedBy")
   tradesArchived    TradeArchive[]
   tradesRemoved     TradeRemoval[]
+  tradesUnlisted    TradePublicUnlisting[]
   announcementsMade AnnouncementRecord[]        @relation("AnnouncementCreatedBy")
   announcementsEdit AnnouncementRecord[]        @relation("AnnouncementUpdatedBy")
   trialGrants       TrialGrant[]                @relation("TrialGrantUser")
@@ -395,6 +396,7 @@ model Trade {
   executions  TradeExecutionRecord[]
   archive     TradeArchive?
   removal     TradeRemoval?
+  unlisting   TradePublicUnlisting?
   attachments TradeAttachment[]
 
   @@index([status, publishedAt(sort: Desc)])
@@ -798,6 +800,20 @@ model TradeRemoval {
   removedBy User  @relation(fields: [removedById], references: [id], onDelete: Restrict)
 
   @@map("trade_removals")
+}
+
+/// A trade an administrator took off the list of signals on the public About Us page. It still counts in every
+/// public figure, so leaving a losing trade unlisted can never make the results look better.
+model TradePublicUnlisting {
+  tradeId      String   @id @map("trade_id") @db.Uuid
+  unlistedAt   DateTime @default(now()) @map("unlisted_at") @db.Timestamptz(3)
+  unlistedById String   @map("unlisted_by_id") @db.Uuid
+  reason       String
+
+  trade      Trade @relation(fields: [tradeId], references: [id], onDelete: Restrict)
+  unlistedBy User  @relation(fields: [unlistedById], references: [id], onDelete: Restrict)
+
+  @@map("trade_public_unlistings")
 }
 
 /// Something one subscriber hid from their own lists. Nobody else is affected.
