@@ -146,6 +146,27 @@ only a file named `rollback`: phones go back to the code inside their APK. Delet
 before it for phones that have not yet downloaded it. Keep older folders for a day or two; a phone that started
 downloading one finishes from it.
 
+## Moving to a new address
+
+1. Point the new name at the server, next to the old one.
+2. In `.env`, set `DOMAIN` to the new name. `APP_ORIGINS` follows it.
+3. Keep the old name working: save `deploy/sites/previous-address.caddy` (not committed) as
+
+   ```caddyfile
+   old.example.org {
+   	import previous_address
+   }
+   ```
+
+   Installed apps have their server address built in, so the API, the live stream and app updates keep working at
+   the old name. Browsers are sent to the same page at the new name. People signed in on the website sign in once
+   more there, because sign-ins belong to an address.
+
+4. `docker compose up -d`. Caddy gets a certificate for the new name the first time it is asked for.
+5. Build a new APK against the new address (`SHARE_API_URL`). Its fingerprint changes, so its updates are published
+   under its own fingerprint, while older APKs keep receiving theirs at the old name. Keep the old name until every
+   phone runs the new APK.
+
 ## Without containers
 
 ```bash

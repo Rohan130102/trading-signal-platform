@@ -103,6 +103,8 @@ services:
       DOMAIN: ${DOMAIN:?}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Host-specific sites, such as a previous address (see deploy/Caddyfile). Not in the repository.
+      - ./deploy/sites:/etc/caddy/sites:ro
       - caddy_data:/data
     depends_on:
       - web
