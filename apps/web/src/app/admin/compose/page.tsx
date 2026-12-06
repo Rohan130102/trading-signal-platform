@@ -42,6 +42,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DispatchStatus } from '@/components/admin/dispatch';
+import { ActivateButton } from '@/components/admin/quick-activate';
 import { TradeFlags } from '@/components/admin/trade-flags';
 import { ScreenshotPicker, UploadQueue, useScreenshotQueue } from '@/components/admin/trade-screenshots';
 import { FeedCard } from '@/components/trade';
@@ -491,6 +492,8 @@ function Composer() {
       const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (published) {
+        // Not while typing in the activation dialog, or with any dialog open.
+        if (typing || document.querySelector('[role="dialog"]')) return;
         if (event.key.toLowerCase() === 'n') {
           event.preventDefault();
           reset();
@@ -1211,6 +1214,8 @@ function Published({
     },
   });
   const event = live.data.events[0];
+  // Awaiting entry: activate it from here, through the same dialog and operation as the trade page.
+  const canActivate = live.data.allowedActions.includes('ACTIVATE');
   return (
     <div className="mx-auto max-w-xl pt-6">
       <div role="status">
@@ -1228,7 +1233,9 @@ function Published({
                 ? live.data.entryExpiresAt
                   ? `It is in every active subscriber’s feed, awaiting entry. If it is not activated by ${formatDateTime(live.data.entryExpiresAt)}, it is cancelled automatically.`
                   : 'It is in every active subscriber’s feed, awaiting entry. Activate it from the trade page when the entry is reached.'
-                : 'It is now in every active subscriber’s feed, and the trade is active straight away.'}
+                : trade.status === 'PUBLISHED' && live.data.status === 'ACTIVE'
+                  ? 'Activated. It is active in every active subscriber’s feed.'
+                  : 'It is now in every active subscriber’s feed, and the trade is active straight away.'}
         </p>
       </div>
       <Card className="mt-4 p-4">
@@ -1249,9 +1256,10 @@ function Published({
         </Card>
       )}
       <div className="mt-4 flex flex-wrap gap-2">
-        <Link href={`/admin/trades/${trade.id}`} className={buttonClass('primary', 'lg')}>
+        <Link href={`/admin/trades/${trade.id}`} className={buttonClass(canActivate ? 'secondary' : 'primary', 'lg')}>
           <ExternalLink className="size-4" aria-hidden /> Open trade
         </Link>
+        {canActivate && <ActivateButton trade={live.data} size="lg" />}
         <Button size="lg" autoFocus onClick={onAnother}>
           <Plus className="size-4" aria-hidden /> Publish another <Kbd>N</Kbd>
         </Button>

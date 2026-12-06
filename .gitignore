@@ -43,3 +43,6 @@ GoogleService-Info.plist
 *-service-account*.json
 apps/mobile/e2e/.state.json
 apps/mobile/e2e/artifacts/
+
+# Host-specific Caddy sites (deploy/sites/README.md)
+deploy/sites/*.caddy

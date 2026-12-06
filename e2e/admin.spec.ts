@@ -63,6 +63,8 @@ test('complete administrator journey', async ({ page, browser }) => {
     await page.getByRole('button', { name: 'Publish now' }).click();
     await expect(page.getByRole('heading', { name: /Published as/ })).toBeVisible();
     await expect(page.getByText(/active straight away/)).toBeVisible();
+    // Already active: nothing to activate from here.
+    await expect(page.getByRole('button', { name: 'Activate Trade' })).toHaveCount(0);
     await expect(
       page.getByText('Handed to push services').or(page.getByText('Sending push')).or(page.getByText('Push queued')),
     ).toBeVisible();

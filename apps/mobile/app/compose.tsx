@@ -37,7 +37,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { DispatchStatus } from '@/admin/parts';
+import { ActivateTradeButton, DispatchStatus } from '@/admin/parts';
 import { PublishedUploads, ScreenshotPicker } from '@/admin/Screenshots';
 import { TradeFlags } from '@/admin/TradeFlags';
 import { api, ApiError } from '@/lib/api';
@@ -984,6 +984,8 @@ function Published({
     },
   });
   const event = live.data.events[0];
+  // Awaiting entry: activate it from here, through the same sheet and operation as the trade screen.
+  const canActivate = live.data.allowedActions.includes('ACTIVATE');
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: c.bg }]} edges={['top', 'bottom']} testID="compose-published">
       <ScrollView contentContainerStyle={styles.publishedBody}>
@@ -1028,15 +1030,25 @@ function Published({
         )}
       </ScrollView>
       <View style={[styles.footer, { borderTopColor: c.line }]}>
-        <Button testID="published-another" label="Publish another" variant="primary" large onPress={onAnother} />
         <Button
-          testID="published-open"
-          label="Open trade"
-          onPress={() => {
-            onDone();
-            router.push(`/admin/trades/${trade.id}`);
-          }}
+          testID="published-another"
+          label="Publish another"
+          variant={canActivate ? undefined : 'primary'}
+          large
+          onPress={onAnother}
         />
+        <View style={styles.publishedRow}>
+          <Button
+            testID="published-open"
+            label="Open trade"
+            style={{ flex: 1 }}
+            onPress={() => {
+              onDone();
+              router.push(`/admin/trades/${trade.id}`);
+            }}
+          />
+          {canActivate && <ActivateTradeButton trade={trade} testID="published-activate" style={{ flex: 1 }} />}
+        </View>
         <Button testID="published-done" label="Done" variant="ghost" onPress={onDone} />
       </View>
     </SafeAreaView>
@@ -1069,6 +1081,7 @@ const styles = StyleSheet.create({
   half: { flex: 1 },
   moreRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
   footer: { padding: space.lg, gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth },
+  publishedRow: { flexDirection: 'row', gap: space.sm },
   publishedBody: { padding: space.xl, gap: space.md, alignItems: 'center' },
   published: {
     width: 68,
