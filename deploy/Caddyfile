@@ -1,4 +1,5 @@
-{$DOMAIN} {
+# Everything the app serves, for the address in DOMAIN.
+(signalex_app) {
 	encode zstd gzip
 
 	# Second layer of protection for the sign-in routes, on top of the application's own limits.
@@ -34,3 +35,45 @@
 		}
 	}
 }
+
+# For an address the service used before. Installed apps have their server address built in, so the API, the
+# live stream and app updates keep working there. Browsers are sent to the same page at the current address.
+(previous_address) {
+	encode zstd gzip
+	request_body {
+		max_size 256KB
+	}
+	handle /api/* {
+		reverse_proxy api:4000
+	}
+	handle /ws {
+		reverse_proxy api:4000
+	}
+	handle /health/* {
+		respond 404
+	}
+	handle {
+		redir https://{$DOMAIN}{uri} permanent
+	}
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers>Cookie delete
+				resp_headers>Set-Cookie delete
+			}
+		}
+	}
+}
+
+{$DOMAIN} {
+	import signalex_app
+}
+
+# Host-specific sites, kept out of the repository: for example a previous address, as
+#   old.example.org {
+#   	import previous_address
+#   }
+# in deploy/sites/previous-address.caddy. With no such file, nothing is added.
+import /etc/caddy/sites/*.caddy
