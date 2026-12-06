@@ -43,7 +43,7 @@ const PAGE = 25;
  * Every finished signal in the current filters, newest first. The outcome buttons and the search only narrow this
  * list; the figures above always count every signal in the filters.
  */
-export function RecordList({ records, unlisted }: { records: PublicTradeRecord[]; unlisted: number }) {
+export function RecordList({ records }: { records: PublicTradeRecord[] }) {
   const [view, setView] = useState<View>('ALL');
   const [term, setTerm] = useState('');
   const [shown, setShown] = useState(PAGE);
@@ -195,13 +195,6 @@ export function RecordList({ records, unlisted }: { records: PublicTradeRecord[]
             Show more ({visible.length - shown} left)
           </Button>
         </div>
-      )}
-      {unlisted > 0 && (
-        <p data-testid="unlisted-note" className="border-t border-line px-4 py-3 text-[13px] text-muted sm:px-5">
-          {unlisted === 1
-            ? '1 more finished signal is counted in every figure above but is not listed here.'
-            : `${unlisted} more finished signals are counted in every figure above but are not listed here.`}
-        </p>
       )}
     </div>
   );

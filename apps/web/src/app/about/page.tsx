@@ -86,7 +86,7 @@ const SCORING = [
   {
     icon: Eye,
     title: 'Nothing leaves the figures',
-    body: 'Signals cancelled before entry are listed but had no result to measure. A signal left off the list is still in every figure, and the page says how many.',
+    body: 'Signals cancelled before entry are listed but had no result to measure. A signal left off the list is still in every figure.',
   },
   {
     icon: ShieldCheck,
@@ -113,7 +113,7 @@ const FAQ_RECORD = [
   },
   {
     q: 'Can the desk hide a bad trade?',
-    a: 'The desk can leave a signal off the list, for example one published by mistake, but it stays in every figure on this page and the page says how many signals are not listed.',
+    a: 'The desk can leave a signal off the list, for example one published by mistake, but it stays in every figure on this page.',
   },
   {
     q: 'Why are points not added across instruments?',

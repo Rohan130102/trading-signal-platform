@@ -15,8 +15,8 @@ interface Actor {
  * published live trade is listed there by itself when it finishes; this is the only way to leave one out. Nothing
  * is deleted and nothing else changes: subscribers still see the trade, and every public figure (counts, win rate,
  * points, the running total) keeps counting it, so leaving a losing trade off the list can never make the results
- * look better. The page says how many trades are counted but not listed. The audit log keeps who did it, why, and
- * the trade's outcome at the time. A trade can be unlisted before it finishes; it then never appears on the list.
+ * look better. The page shows only the list, not how many are left off it. The audit log keeps who did it, why,
+ * and the trade's outcome at the time. A trade can be unlisted before it finishes; it then never appears on the list.
  */
 @Injectable()
 export class PublicListingService {
