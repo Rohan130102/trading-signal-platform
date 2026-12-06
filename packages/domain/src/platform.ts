@@ -187,6 +187,18 @@ export const restoreRemovedTradesSchema = z.strictObject({
   tradeIds: z.array(z.uuid()).min(1).max(200),
 });
 
+/**
+ * Any administrator may take a trade off the list on the public About Us page, and put it back. The trade keeps
+ * counting in every public figure, and the page says how many trades are counted but not listed.
+ */
+export const unlistPublicTradeSchema = z.strictObject({
+  tradeId: z.uuid(),
+  reason: z.string().trim().min(5, 'Say why, in at least 5 characters').max(500),
+});
+export const relistPublicTradeSchema = z.strictObject({
+  tradeId: z.uuid(),
+});
+
 export const screenshotPermissionSchema = z.strictObject({
   /** Null follows the platform default. */
   screenshotsAllowed: z.boolean().nullable(),

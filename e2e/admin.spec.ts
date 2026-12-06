@@ -444,6 +444,24 @@ test('publish similar carries instrument and direction, never old prices', async
   await expect(page.getByLabel('Entry price')).toHaveValue('');
 });
 
+test('a finished trade can be taken off the About Us list and put back', async ({ page }) => {
+  const api = await adminApi();
+  const trade = await actViaApi(api, await publishViaApi(api), 'CANCEL', { comment: 'Never triggered' });
+  await page.goto(`/admin/trades/${trade.id}`);
+  const listing = page.getByTestId('public-listing');
+  await expect(listing.getByText('Listed with the other finished signals.')).toBeVisible();
+  await listing.getByRole('button', { name: 'Remove from About Us' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/Every figure on that page keeps counting it/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Remove from About Us' })).toBeDisabled();
+  await dialog.getByLabel('Reason').fill('Published by mistake during setup');
+  await dialog.getByRole('button', { name: 'Remove from About Us' }).click();
+  await expect(listing.getByText(/Not listed\. Taken off by/)).toBeVisible();
+  await expect(listing.getByText(/Published by mistake during setup/)).toBeVisible();
+  await listing.getByRole('button', { name: 'List on About Us again' }).click();
+  await expect(listing.getByText('Listed with the other finished signals.')).toBeVisible();
+});
+
 test('a later administrator sign-in asks for a code', async ({ browser }) => {
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const page = await context.newPage();

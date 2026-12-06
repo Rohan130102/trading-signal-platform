@@ -27,6 +27,7 @@ import { DispatchStatus } from '@/components/admin/dispatch';
 import { canRemove, RemoveTradesDialog, useRestoreTrades } from '@/components/admin/remove-trades';
 import { StopLossSheet, type StopSheetMode } from '@/components/admin/stop-loss-sheet';
 import { ActionDialog, type ActionKind } from '@/components/admin/trade-actions';
+import { PublicListing } from '@/components/admin/public-listing';
 import { AdminScreenshots } from '@/components/admin/trade-screenshots';
 import { TrialPanel } from '@/components/admin/trial-panel';
 import { DirectionBadge, Levels, StatusBadge, Timeline } from '@/components/trade';
@@ -341,6 +342,7 @@ export default function AdminTradePage() {
                 </Button>
               </div>
             )}
+            <PublicListing trade={t} />
             <div className="border-t border-line p-3">
               <Link
                 href={`/admin/compose?symbol=${encodeURIComponent(t.symbol)}&direction=${t.direction}`}

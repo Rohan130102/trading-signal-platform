@@ -1,6 +1,7 @@
 # Production-shaped stack on one host. Required values come from a .env file you create and protect:
 #   DOMAIN, POSTGRES_PASSWORD, APP_ENCRYPTION_KEY, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
-# Optional: APP_UPDATES_SIGNING_KEY, which turns on over-the-air app updates from ./app-updates.
+# Optional: APP_UPDATES_SIGNING_KEY, which turns on over-the-air app updates from ./app-updates, and
+# PUBLIC_PERFORMANCE_ENABLED=true, the deployment half of the public record (see docs/DEPLOYMENT.md).
 # Exercised on 15 November 2026 on an Oracle Cloud Ampere (arm64) VM with Ubuntu 24.04: build, migrations, a restored
 # database, HTTPS from Let's Encrypt, the live-update socket and the origin checks.
 name: signaldesk
@@ -18,7 +19,9 @@ x-app: &app
     VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:?}
     VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:?}
     VAPID_SUBJECT: ${VAPID_SUBJECT:?}
-    PUBLIC_PERFORMANCE_ENABLED: 'false'
+    # Off unless the host's .env says true. It opens the public record only together with a current approval
+    # recorded in Settings by the Master Admin.
+    PUBLIC_PERFORMANCE_ENABLED: ${PUBLIC_PERFORMANCE_ENABLED:-false}
 
 services:
   postgres:

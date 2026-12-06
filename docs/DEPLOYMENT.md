@@ -24,7 +24,9 @@ Keep development, staging and production separate, each with its own database, `
 are validated at startup: a process with bad configuration refuses to start and says why. See `.env.example`.
 
 Production requires `NODE_ENV=production`, `https://` in every `APP_ORIGINS` entry, and `TRUST_PROXY_HOPS` equal to the number of
-proxies in front of the API. Keep `PUBLIC_PERFORMANCE_ENABLED=false` unless compliance review says otherwise.
+proxies in front of the API. Keep `PUBLIC_PERFORMANCE_ENABLED=false` unless compliance review says otherwise. With Docker Compose it is read from the
+host's `.env` and is off when absent; the record on the About Us page appears only when it is `true` and a current
+approval is recorded in Settings.
 
 ## Email
 
