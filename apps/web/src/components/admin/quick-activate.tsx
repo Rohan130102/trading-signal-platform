@@ -15,9 +15,18 @@ import { api, ApiError } from '@/lib/api';
  * Activates an awaiting trade from a list, through the very same dialog and server operation as the trade page.
  * The trade is read fresh first: if it expired, was cancelled or was activated by someone else meanwhile, nothing
  * is sent and the lists are refreshed. The dialog sends the version it was opened on and one key per press, so a
- * second administrator, a double tap or a retry cannot activate it twice.
+ * second administrator, a double tap or a retry cannot activate it twice. Also on the composer's "Published as"
+ * screen, beside "Open trade".
  */
-export function ActivateButton({ trade, className }: { trade: TradeSummary; className?: string }) {
+export function ActivateButton({
+  trade,
+  className,
+  size = 'sm',
+}: {
+  trade: Pick<TradeSummary, 'id'>;
+  className?: string;
+  size?: 'sm' | 'lg';
+}) {
   const client = useQueryClient();
   const [detail, setDetail] = useState<AdminTradeDetail | null>(null);
   const load = useMutation({
@@ -35,8 +44,14 @@ export function ActivateButton({ trade, className }: { trade: TradeSummary; clas
   });
   return (
     <>
-      <Button size="sm" variant="primary" className={className} loading={load.isPending} onClick={() => load.mutate()}>
-        <Play className="size-3.5" aria-hidden /> Activate Trade
+      <Button
+        size={size}
+        variant="primary"
+        className={className}
+        loading={load.isPending}
+        onClick={() => load.mutate()}
+      >
+        <Play className={size === 'lg' ? 'size-4' : 'size-3.5'} aria-hidden /> Activate Trade
       </Button>
       {detail && <ActionDialog trade={detail} kind="ACTIVATE" quick onClose={() => setDetail(null)} />}
     </>
