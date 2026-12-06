@@ -154,8 +154,10 @@ Instrument and direction cannot be corrected.
 
 ## Performance
 
-`GET /admin/performance?symbol=&from=&to=` and, behind the compliance gate, `GET /public/performance` return the same
-report, built by one function (`summarizePerformance`):
+`GET /admin/performance?symbol=&from=&to=&tradeType=&direction=&category=` and, behind the compliance gate,
+`GET /public/performance` (same query) return the same report, built by one function (`summarizePerformance`). The
+filters choose which published signals are in the report, never which outcomes: `from`/`to` are local dates in the
+desk's time zone and match the publication date.
 
 - `counts`: `total`, `closed`, `active`, `awaitingEntry`, `cancelled` (cancelled includes expired, no entry).
 - `results`: `winRate`, `wins`, `losses`, `breakevens`, `measured`. The win rate is wins over `measured`: closed trades
@@ -164,6 +166,17 @@ report, built by one function (`summarizePerformance`):
   instruments.
 - `running`: the running total of points, for one instrument only; otherwise `null`.
 - `trades` (admin) or `records` (public, no prices): finished signals, newest first.
+
+The public report adds the charts on About Us, each from the same trades and the same counting:
+
+- `timeline`: `granularity` (`WEEK` while the results span at most 16 weeks, else `MONTH`) and `buckets` of `start`
+  (first local date of the week or month), `wins`, `losses`, `breakevens`, by the local date each trade finished.
+  Quiet periods in between are empty buckets. The buckets add up to `results`.
+- `byDirection` (`BUY`, then `SELL`) and `byTradeType` (`SCALPING`, `INTRADAY`, `SWING`, then `null` for trades from
+  before types existed): `key`, `signals` and the `results` fields, for groups with at least one signal. Counts only:
+  the groups mix instruments.
+- `runningByInstrument`: `symbol` and `points` (the `running` steps) for every instrument in the report, each in its
+  own points. A trade taken off the list keeps its step with an empty `ref`.
 
 A trade counts the moment it closes. Removed trades still count. An exit names no basis: the server measures it from
 the administrator's recorded entry if there is one, else the signal's entry, or for a range the entry typed when

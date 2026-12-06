@@ -1,5 +1,7 @@
+import { DateTime } from 'luxon';
 import { canon, Dec, type DecimalString, toDec } from './decimal.js';
 import type { Direction } from './signal.js';
+import type { TradeType } from './trade-type.js';
 
 /** Bumped whenever the formulas change. Stored on each closure beside its source inputs. */
 export const METHODOLOGY_VERSION = 'pnl-v1';
@@ -357,6 +359,10 @@ export interface ReportTrade extends StatsTrade {
   ref: string;
   /** When the trade finished: its close, or the last exit. */
   finishedAt: string | null;
+  /** For the breakdowns on the public record. */
+  direction?: Direction | null;
+  /** Null for trades from before types existed. */
+  tradeType?: TradeType | null;
 }
 
 export interface PerformanceSummary {
@@ -390,26 +396,7 @@ export function summarizePerformance(trades: ReportTrade[], symbol?: string): Pe
     return { symbol: s, ...resultsOf(stats), netPoints: stats.netPoints, averagePoints: stats.averagePoints };
   });
   const single = symbol ?? (symbols.length === 1 ? symbols[0] : undefined);
-  let running: RunningTotalPoint[] | null = null;
-  if (single) {
-    let total = new Dec(0);
-    running = trades
-      .filter(
-        (t) =>
-          t.symbol === single &&
-          t.status === 'CLOSED' &&
-          t.aggregate !== null &&
-          t.aggregate.outcome !== 'UNRESOLVED' &&
-          t.aggregate.weightedPoints !== null &&
-          t.finishedAt !== null,
-      )
-      .sort((a, b) => (a.finishedAt as string).localeCompare(b.finishedAt as string))
-      .map((t) => {
-        const points = toDec(t.aggregate?.weightedPoints as string);
-        total = total.plus(points);
-        return { ref: t.ref, at: t.finishedAt as string, points: canon(points), total: canon(total) };
-      });
-  }
+  const running = single ? runningTotal(trades, single) : null;
   return {
     counts: {
       total: all.totalRecords,
@@ -422,4 +409,111 @@ export function summarizePerformance(trades: ReportTrade[], symbol?: string): Pe
     instruments,
     running,
   };
+}
+
+/** Measured: closed, with a result. The same trades the win rate counts. */
+function measured(t: ReportTrade): boolean {
+  return t.status === 'CLOSED' && t.aggregate !== null && t.aggregate.outcome !== 'UNRESOLVED';
+}
+
+/**
+ * One instrument's running total of points, in the order its trades finished. Only ever for one instrument: points
+ * of different instruments are not comparable. Exact decimals throughout.
+ */
+export function runningTotal(trades: ReportTrade[], symbol: string): RunningTotalPoint[] {
+  let total = new Dec(0);
+  return trades
+    .filter((t) => t.symbol === symbol && measured(t) && t.aggregate?.weightedPoints != null && t.finishedAt !== null)
+    .sort((a, b) => (a.finishedAt as string).localeCompare(b.finishedAt as string))
+    .map((t) => {
+      const points = toDec(t.aggregate?.weightedPoints as string);
+      total = total.plus(points);
+      return { ref: t.ref, at: t.finishedAt as string, points: canon(points), total: canon(total) };
+    });
+}
+
+/** Every instrument's running total, each in its own points, by symbol. */
+export interface InstrumentRunningTotal {
+  symbol: string;
+  points: RunningTotalPoint[];
+}
+
+export function runningTotals(trades: ReportTrade[]): InstrumentRunningTotal[] {
+  return [...new Set(trades.map((t) => t.symbol))].sort().map((symbol) => ({
+    symbol,
+    points: runningTotal(trades, symbol),
+  }));
+}
+
+/** One group of trades (a direction, a trade type), with the same counts and win rate as the whole record. */
+export interface GroupResults extends PerformanceResults {
+  /** Null groups the trades without a value, such as trades from before types existed. */
+  key: string | null;
+  /** Every signal in the group, whatever its outcome. */
+  signals: number;
+}
+
+/**
+ * The record split into groups, each measured with the same calculation as the whole (`computePerformanceStats`).
+ * Groups come in the given order, and only groups with at least one signal appear. Counts only, no points: the
+ * groups may mix instruments.
+ */
+export function resultsBy(
+  trades: ReportTrade[],
+  keyOf: (trade: ReportTrade) => string | null,
+  order: readonly (string | null)[],
+): GroupResults[] {
+  return order.flatMap((key) => {
+    const group = trades.filter((t) => keyOf(t) === key);
+    return group.length === 0 ? [] : [{ key, signals: group.length, ...resultsOf(computePerformanceStats(group)) }];
+  });
+}
+
+export type TimelineGranularity = 'WEEK' | 'MONTH';
+
+/** One week (from Monday) or calendar month, by the local date the trades finished. */
+export interface TimelineBucket {
+  /** First local date of the week or month, YYYY-MM-DD. */
+  start: string;
+  wins: number;
+  losses: number;
+  breakevens: number;
+}
+
+export interface ResultsTimeline {
+  granularity: TimelineGranularity;
+  buckets: TimelineBucket[];
+}
+
+/** Weeks while the measured trades span at most this many; months beyond. */
+export const TIMELINE_WEEKLY_SPAN = 16;
+
+/**
+ * Wins, losses and breakevens per week or month, by the local date in `tz` each measured trade finished. Every
+ * measured trade with a finishing time is in exactly one bucket, so the buckets add up to the record's results.
+ * Periods with no results in between are included as empty buckets, so quiet stretches show as gaps.
+ */
+export function resultsTimeline(trades: ReportTrade[], tz: string): ResultsTimeline {
+  const dated = trades
+    .filter((t) => measured(t) && t.finishedAt !== null)
+    .map((t) => ({ outcome: t.aggregate?.outcome, at: DateTime.fromISO(t.finishedAt as string).setZone(tz) }));
+  if (dated.length === 0) return { granularity: 'WEEK', buckets: [] };
+  const sorted = [...dated].sort((a, b) => a.at.toMillis() - b.at.toMillis());
+  const first = (sorted[0] as (typeof sorted)[number]).at;
+  const last = (sorted[sorted.length - 1] as (typeof sorted)[number]).at;
+  const granularity: TimelineGranularity =
+    last.startOf('week').diff(first.startOf('week'), 'weeks').weeks < TIMELINE_WEEKLY_SPAN ? 'WEEK' : 'MONTH';
+  const unit = granularity === 'WEEK' ? 'week' : 'month';
+  const buckets = new Map<string, TimelineBucket>();
+  for (let d = first.startOf(unit); d <= last; d = d.plus(unit === 'week' ? { weeks: 1 } : { months: 1 })) {
+    const start = d.toISODate() as string;
+    buckets.set(start, { start, wins: 0, losses: 0, breakevens: 0 });
+  }
+  for (const { outcome, at } of dated) {
+    const bucket = buckets.get(at.startOf(unit).toISODate() as string) as TimelineBucket;
+    if (outcome === 'WIN') bucket.wins += 1;
+    else if (outcome === 'LOSS') bucket.losses += 1;
+    else bucket.breakevens += 1;
+  }
+  return { granularity, buckets: [...buckets.values()] };
 }

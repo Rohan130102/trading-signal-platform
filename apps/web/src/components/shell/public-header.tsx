@@ -1,10 +1,20 @@
-import { ACTIONS } from '@signaldesk/domain';
 import Link from 'next/link';
-import { buttonClass } from '@/components/styles';
+import { FooterAccount, HeaderAccount, type Visitor } from '@/components/shell/account-actions';
 import { Logo } from '@/components/ui';
 
-/** Log In, and Create Account while sign-up is open. The one name for signing up, everywhere. */
-export function PublicHeader({ name, signupOpen = true }: { name: string; signupOpen?: boolean }) {
+/**
+ * Log In, and Create Account while sign-up is open. The one name for signing up, everywhere. Someone already signed
+ * in sees the way back to their signals instead, and someone who came from the phone app sees neither.
+ */
+export function PublicHeader({
+  name,
+  signupOpen = true,
+  visitor = 'guest',
+}: {
+  name: string;
+  signupOpen?: boolean;
+  visitor?: Visitor;
+}) {
   return (
     <header className="sticky top-0 z-20 border-b border-transparent bg-bg/80 backdrop-blur supports-[backdrop-filter]:bg-bg/70">
       <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
@@ -19,14 +29,7 @@ export function PublicHeader({ name, signupOpen = true }: { name: string; signup
           >
             About us
           </Link>
-          <Link href="/login" className={buttonClass('ghost', 'sm')}>
-            {ACTIONS.logIn}
-          </Link>
-          {signupOpen && (
-            <Link href="/signup" className={buttonClass('primary', 'sm')}>
-              {ACTIONS.createAccount}
-            </Link>
-          )}
+          <HeaderAccount visitor={visitor} signupOpen={signupOpen} />
         </nav>
       </div>
     </header>
@@ -39,12 +42,14 @@ export function PublicFooter({
   supportContact,
   regulatoryStatement,
   results,
+  visitor = 'guest',
 }: {
   name?: string;
   legalEntityName?: string;
   supportContact?: string;
   regulatoryStatement?: string;
   results?: boolean;
+  visitor?: Visitor;
 }) {
   return (
     <footer className="mt-16 border-t border-line">
@@ -62,9 +67,7 @@ export function PublicFooter({
           <Link href="/disclosures" className="hover:text-text">
             Risk disclosure and privacy
           </Link>
-          <Link href="/login" className="hover:text-text">
-            {ACTIONS.logIn}
-          </Link>
+          <FooterAccount visitor={visitor} />
           {supportContact && <span>Contact: {supportContact}</span>}
         </div>
         <p className="mt-4 text-subtle">
