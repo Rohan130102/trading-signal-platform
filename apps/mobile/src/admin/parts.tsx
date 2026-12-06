@@ -11,7 +11,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, Share, StyleSheet, View } from 'react-native';
+import { Pressable, Share, StyleSheet, View, type ViewStyle } from 'react-native';
 import { ActionSheet } from '@/admin/TradeActions';
 import { api, ApiError } from '@/lib/api';
 import { DirectionBadge, PositionalBadge, StatusBadge, TrialBadge } from '@/trade';
@@ -62,14 +62,41 @@ export function TradeRow({ trade }: { trade: TradeSummary }) {
   );
 }
 
-/**
- * "Open Trade | Activate Trade", side by side, on a trade awaiting entry. Activating reads the trade fresh and uses
- * the very same sheet and server operation as the trade screen: if it expired, was cancelled or was activated by
- * someone else meanwhile, nothing is sent. The sheet sends the version it opened on and one key per press, so a
- * second administrator, a double tap or a retry cannot activate it twice.
- */
+/** "Open Trade | Activate Trade", side by side, on a trade awaiting entry. */
 function AwaitingActions({ trade }: { trade: TradeSummary }) {
   const router = useRouter();
+  return (
+    <View style={styles.awaiting}>
+      <Button
+        testID={`open-${trade.ref}`}
+        label="Open Trade"
+        icon="open-outline"
+        small
+        style={{ flex: 1 }}
+        onPress={() => router.push(`/admin/trades/${trade.id}`)}
+      />
+      <ActivateTradeButton trade={trade} testID={`activate-${trade.ref}`} small style={{ flex: 1 }} />
+    </View>
+  );
+}
+
+/**
+ * Activates a trade awaiting entry from outside its trade screen (the overview cards and the composer's "Published"
+ * screen). It reads the trade fresh and uses the very same sheet and server operation as the trade screen: if it
+ * expired, was cancelled or was activated by someone else meanwhile, nothing is sent. The sheet sends the version it
+ * opened on and one key per press, so a second administrator, a double tap or a retry cannot activate it twice.
+ */
+export function ActivateTradeButton({
+  trade,
+  testID,
+  small,
+  style,
+}: {
+  trade: Pick<TradeSummary, 'id'>;
+  testID?: string;
+  small?: boolean;
+  style?: ViewStyle;
+}) {
   const client = useQueryClient();
   const toast = useToast();
   const [detail, setDetail] = useState<AdminTradeDetail | null>(null);
@@ -96,27 +123,19 @@ function AwaitingActions({ trade }: { trade: TradeSummary }) {
       }),
   });
   return (
-    <View style={styles.awaiting}>
+    <>
       <Button
-        testID={`open-${trade.ref}`}
-        label="Open Trade"
-        icon="open-outline"
-        small
-        style={{ flex: 1 }}
-        onPress={() => router.push(`/admin/trades/${trade.id}`)}
-      />
-      <Button
-        testID={`activate-${trade.ref}`}
+        testID={testID}
         label="Activate Trade"
         icon="play"
         variant="primary"
-        small
-        style={{ flex: 1 }}
+        small={small}
+        style={style}
         loading={load.isPending}
         onPress={() => load.mutate()}
       />
       {detail && <ActionSheet trade={detail} kind="ACTIVATE" quick onClose={() => setDetail(null)} />}
-    </View>
+    </>
   );
 }
 

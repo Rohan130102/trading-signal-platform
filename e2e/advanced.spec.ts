@@ -270,6 +270,48 @@ test('a stale screen cannot activate a trade twice: it is read fresh before anyt
   expect(after.events.filter((e) => e.type === 'ENTRY_ACTIVATED')).toHaveLength(1);
 });
 
+test('a trade awaiting entry can be activated straight from the composer, beside Open trade', async ({ page }) => {
+  const api = await adminApi();
+  await page.goto('/admin/compose');
+  await page.getByRole('radio', { name: /XAU\/USD/ }).check({ force: true });
+  await page.getByRole('radio', { name: /BUY/ }).check({ force: true });
+  await page.getByLabel('Entry price').fill('4187.25');
+  await page.getByRole('group', { name: 'Trade options' }).getByRole('switch', { name: 'Trial' }).click();
+  await expect(page.getByRole('radio', { name: /Awaiting entry \(default\)/ })).toBeChecked();
+  await page.getByRole('button', { name: /Review and publish/ }).click();
+  await page.getByRole('button', { name: 'Publish trial', exact: true }).click();
+  const done = page.getByRole('heading', { name: /Published as/ });
+  const anyway = page.getByRole('button', { name: 'Publish anyway' });
+  await expect(done.or(anyway)).toBeVisible();
+  if (await anyway.isVisible()) await anyway.click();
+  await expect(done).toBeVisible();
+
+  const open = page.getByRole('link', { name: 'Open trade' });
+  const id = ((await open.getAttribute('href')) ?? '').split('/').pop() as string;
+  expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  expect((await detail(api, id)).status).toBe('PUBLISHED');
+  await page.getByRole('button', { name: 'Activate Trade' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/becomes active as published/)).toBeVisible();
+  await expect(dialog.getByText(/Administrators are notified/)).toBeVisible();
+  // Typing an "n" in the dialog is just typing: the page's N shortcut (Publish another) stays out of the way.
+  await dialog.getByText('Add your entry, quantity or a comment').click();
+  await dialog.getByLabel('Comment').pressSequentially('Entry reached on the ope');
+  await page.keyboard.press('n');
+  await expect(dialog.getByLabel('Comment')).toHaveValue('Entry reached on the open');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Activate and notify' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('Done. Trial: only administrators are notified.')).toBeVisible();
+  // Activated once; the button goes, and the page stays where it was with Open trade still there.
+  await expect(page.getByRole('button', { name: 'Activate Trade' })).toHaveCount(0);
+  await expect(done).toBeVisible();
+  await expect(open).toBeVisible();
+  const after = await detail(api, id);
+  expect(after.status).toBe('ACTIVE');
+  expect(after.events.filter((e) => e.type === 'ENTRY_ACTIVATED')).toHaveLength(1);
+});
+
 test.describe('the SignalEx brand', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
