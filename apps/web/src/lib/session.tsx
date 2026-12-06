@@ -4,10 +4,12 @@ import type { MeResponse } from '@signaldesk/domain';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from './api';
 
-export function useMe() {
+/** `enabled: false` asks nothing: public pages only ask when the browser sent a session cookie. */
+export function useMe({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery<MeResponse, ApiError>({
     queryKey: ['me'],
     queryFn: () => api.get<MeResponse>('/auth/me'),
+    enabled,
     retry: (count, error) => error.isNetwork && count < 2,
     staleTime: 30_000,
     refetchOnWindowFocus: true,

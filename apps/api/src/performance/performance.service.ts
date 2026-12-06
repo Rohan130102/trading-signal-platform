@@ -1,13 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import {
   aggregateClosures,
+  type Direction,
   endOfLocalDateExclusive,
   type FinishedTrade,
   localDateToInstant,
   type PerformanceReport,
   type PublicTradeRecord,
   type ReportTrade,
+  resultsBy,
+  resultsTimeline,
+  runningTotals,
   summarizePerformance,
+  TRADE_TYPES,
   type TradeAggregate,
   type TradeCategory,
   type TradeType,
@@ -26,6 +31,8 @@ export interface PerformanceFilter {
   symbol?: string;
   /** Only trades of this type. Trades from before types existed count only when no type is chosen. */
   tradeType?: TradeType;
+  /** Only buy or only sell signals. */
+  direction?: Direction;
   /** Regular and positional trades are separate records: one category at a time, never combined. */
   category: TradeCategory;
 }
@@ -52,6 +59,7 @@ export class PerformanceService {
       category: filter.category,
       ...(filter.symbol ? { instrument: { symbol: filter.symbol } } : {}),
       ...(filter.tradeType ? { tradeType: filter.tradeType } : {}),
+      ...(filter.direction ? { direction: filter.direction } : {}),
       ...(filter.from || filter.to
         ? {
             publishedAt: {
@@ -97,6 +105,8 @@ export class PerformanceService {
       symbol,
       ref: row.ref ?? '',
       finishedAt,
+      direction: row.direction,
+      tradeType: row.tradeType ?? null,
     }));
   }
 
@@ -138,7 +148,8 @@ export class PerformanceService {
    */
   async publicResults(filter: PerformanceFilter) {
     const { rows } = await this.load(filter);
-    const summary = summarizePerformance(PerformanceService.reportTrades(rows), filter.symbol || undefined);
+    const trades = PerformanceService.reportTrades(rows);
+    const summary = summarizePerformance(trades, filter.symbol || undefined);
     const first = rows[0]?.row.publishedAt ?? null;
     const last = rows[rows.length - 1]?.row.publishedAt ?? null;
     const finished = rows.filter(({ row }) => FINISHED.has(row.status));
@@ -160,13 +171,18 @@ export class PerformanceService {
         outcome: aggregate && aggregate.outcome !== 'UNRESOLVED' ? aggregate.outcome : null,
         corrected: row._count.events > 0,
       }));
+    // A running total keeps every step, so it still adds up; an unlisted trade's step just carries no name.
+    const unnamed = <P extends { ref: string }>(p: P): P => (unlistedRefs.has(p.ref) ? { ...p, ref: '' } : p);
     return {
       ...summary,
-      // The running total keeps every step, so it still adds up; an unlisted trade's step just carries no name.
-      running: summary.running?.map((p) => (unlistedRefs.has(p.ref) ? { ...p, ref: '' } : p)) ?? null,
+      running: summary.running?.map(unnamed) ?? null,
       measurementPeriod: { from: first?.toISOString() ?? null, to: last?.toISOString() ?? null },
       records,
       unlisted: finished.length - finished.filter(({ row }) => row.unlisting === null).length,
+      timeline: resultsTimeline(trades, await this.settings.timezone()),
+      byDirection: resultsBy(trades, (t) => t.direction ?? null, ['BUY', 'SELL']),
+      byTradeType: resultsBy(trades, (t) => t.tradeType ?? null, [...TRADE_TYPES, null]),
+      runningByInstrument: runningTotals(trades).map(({ symbol, points }) => ({ symbol, points: points.map(unnamed) })),
     };
   }
 }

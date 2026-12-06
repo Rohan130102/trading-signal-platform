@@ -202,3 +202,20 @@ and the new alert setting. Nothing is deleted or rewritten.
 Not done here: category cannot be corrected after publishing (publish a new trade instead), targets follow the entry
 only for a single entry price, the phone's About screen links to the website's record, no new APK has been built and
 nothing has been deployed.
+
+## Ninth round, 6 December: About Us as the track record
+
+| Asked for                       | What was done                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A record that sells by itself   | The page opens with the record at a glance beside the introduction: the win rate over every signal with a result, the split into wins, breakevens and losses, signals published, instruments and the date tracking began, with "Past results do not indicate future results". Then the four latest results (simply the newest, losses included), the full record, "How we keep score", how a signal works, a short FAQ, a sign-up band for visitors and the risk disclosure |
+| Graphs                          | Wins above the line and losses below, week by week (month by month past 16 weeks), by the desk's calendar; a running total of points for each instrument on its own scale, never added across instruments; and the split by instrument, buy or sell, and trade type. Every chart has hover and keyboard details and a table view or the full list beside it. Colours are a pair checked for colour-blind separation, not green and red, with a grey midpoint for breakevens |
+| Custom filters                  | Date (30 or 90 days, a year, or chosen dates), instrument, trade type, and buy or sell, in one row above everything they change. They choose which published signals are counted, never which outcomes. They live in the address (`?period=90&side=sell`), so a view can be shared with "Copy link to this view". The list of completed signals adds outcome buttons and a search, which narrow only the list and say so                                                    |
+| No sign-in for signed-in people | The header, hero, footer and sign-up band on About Us, the home page and the disclosures page show one way back in ("My signals", or "Dashboard" for administrators) to anyone signed in. The server only sees that a session cookie was sent; `/auth/me` decides, and an expired session gets the normal Log In and Create Account. The phone app opens the record with `?from=app`, which shows no sign-in options at all                                                 |
+
+The new figures come from the same trades and the same calculation as before (`resultsTimeline`, `resultsBy` and
+`runningTotals` in the shared domain package, exact decimals), and the API test checks that every chart adds up to the
+record's own counts. Trades left off the list still count in every chart. With the public record switched off, the page
+still shows no figure, and the scoring section and record questions are hidden too.
+
+Not done here: no member testimonials (quotes from real members would need their consent first), nothing has been
+deployed, and the phone part reaches phones only with the next app update.

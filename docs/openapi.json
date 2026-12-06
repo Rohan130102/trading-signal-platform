@@ -9486,6 +9486,18 @@
             }
           },
           {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "BUY",
+                "SELL"
+              ]
+            }
+          },
+          {
             "name": "category",
             "in": "query",
             "required": false,
@@ -10289,6 +10301,18 @@
                 "SCALPING",
                 "INTRADAY",
                 "SWING"
+              ]
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "BUY",
+                "SELL"
               ]
             }
           },

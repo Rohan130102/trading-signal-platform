@@ -18,7 +18,11 @@ jest.mock('expo-router', () => ({
   Link: ({ children }: { children: React.ReactNode }) => children,
   Redirect: () => null,
 }));
-jest.mock('@/lib/config', () => ({ API: { origin: 'https://api.test', problem: null }, websiteUrl: () => null }));
+let mockSite: string | null = null;
+jest.mock('@/lib/config', () => ({
+  API: { origin: 'https://api.test', problem: null },
+  websiteUrl: () => mockSite,
+}));
 
 let mockInfo: PublicInfo;
 let mockEmail: EmailSettingsView;
@@ -189,6 +193,20 @@ describe('About us in the app', () => {
     await wrap(<About />);
     expect(await screen.findByText('We publish structured signals.')).toBeTruthy();
     expect(screen.getByText(/Signals only: we never place trades for you/)).toBeTruthy();
+  });
+
+  it('opens the record on the website, which then offers no sign-in: the person is signed in to the app', async () => {
+    mockInfo = info({ publicResultsAvailable: true });
+    mockSite = 'https://site.test';
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    try {
+      await wrap(<About />);
+      await fireEvent.press(await screen.findByTestId('about-performance'));
+      expect(open).toHaveBeenCalledWith('https://site.test/about?from=app#performance');
+    } finally {
+      open.mockRestore();
+      mockSite = null;
+    }
   });
 });
 

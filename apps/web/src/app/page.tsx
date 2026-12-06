@@ -1,4 +1,4 @@
-import { ACTIONS, whatsappDigits } from '@signaldesk/domain';
+import { whatsappDigits } from '@signaldesk/domain';
 import {
   ArrowRight,
   BellRing,
@@ -13,9 +13,10 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { SignalPreview } from '@/components/marketing/signal-preview';
+import { AccountCta } from '@/components/shell/account-actions';
 import { PublicFooter, PublicHeader } from '@/components/shell/public-header';
-import { buttonClass } from '@/components/styles';
 import { getPublicInfo } from '@/lib/public-info';
+import { visitorOf } from '@/lib/visitor';
 
 const FEATURES = [
   {
@@ -58,17 +59,12 @@ const STEPS = [
   },
 ];
 
-export default async function HomePage() {
-  const info = await getPublicInfo();
+export default async function HomePage({ searchParams }: { searchParams: Promise<{ from?: string | string[] }> }) {
+  const [info, visitor] = await Promise.all([getPublicInfo(), searchParams.then((q) => visitorOf(q.from))]);
   const whatsapp = whatsappDigits(info.supportWhatsapp);
-  const primary = info.signupOpen
-    ? { href: '/signup', label: ACTIONS.createAccount }
-    : whatsapp
-      ? { href: `https://wa.me/${whatsapp}`, label: 'Message us on WhatsApp' }
-      : { href: '/login', label: ACTIONS.logIn };
   return (
     <div className="flex min-h-dvh flex-col">
-      <PublicHeader name={info.serviceName} signupOpen={info.signupOpen} />
+      <PublicHeader name={info.serviceName} signupOpen={info.signupOpen} visitor={visitor} />
       <main className="flex-1">
         <section className="relative overflow-hidden">
           <div
@@ -93,15 +89,9 @@ export default async function HomePage() {
                   'Structured trade ideas with clear entries, targets and stop-losses, updated live as the trade develops.'}
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
-                <Link href={primary.href} className={buttonClass('primary', 'lg', 'w-full sm:w-auto')}>
-                  {primary.label}
-                  <ArrowRight className="size-4" aria-hidden />
-                </Link>
-                <Link href="/login" className={buttonClass('secondary', 'lg', 'w-full sm:w-auto')}>
-                  {ACTIONS.logIn}
-                </Link>
+                <AccountCta visitor={visitor} signupOpen={info.signupOpen} whatsapp={whatsapp} fullWidth />
               </div>
-              {!info.signupOpen && (
+              {!info.signupOpen && visitor === 'guest' && (
                 <p className="mt-3 text-sm text-muted">New sign-ups are paused. Contact us to join.</p>
               )}
             </div>
@@ -183,21 +173,29 @@ export default async function HomePage() {
           </div>
         </section>
 
-        <section className="mx-auto w-full max-w-6xl px-4 pt-14 sm:px-6">
-          <div className="flex flex-col items-start justify-between gap-5 rounded-2xl border border-line bg-raised p-6 sm:flex-row sm:items-center sm:p-8">
-            <div>
-              <h2 className="text-xl font-semibold tracking-tight">Ready when you are</h2>
-              <p className="mt-1 text-muted">
-                {info.signupOpen
-                  ? 'Create your account in a minute. You choose a subscription with our team afterwards.'
-                  : 'Message our team to join.'}
-              </p>
+        {visitor === 'guest' && (
+          <section className="mx-auto w-full max-w-6xl px-4 pt-14 sm:px-6">
+            <div className="flex flex-col items-start justify-between gap-5 rounded-2xl border border-line bg-raised p-6 sm:flex-row sm:items-center sm:p-8">
+              <div>
+                <h2 className="text-xl font-semibold tracking-tight">Ready when you are</h2>
+                <p className="mt-1 text-muted">
+                  {info.signupOpen
+                    ? 'Create your account in a minute. You choose a subscription with our team afterwards.'
+                    : 'Message our team to join.'}
+                </p>
+              </div>
+              <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
+                <AccountCta
+                  visitor={visitor}
+                  signupOpen={info.signupOpen}
+                  whatsapp={whatsapp}
+                  withLogIn={false}
+                  fullWidth
+                />
+              </div>
             </div>
-            <Link href={primary.href} className={buttonClass('primary', 'lg', 'w-full sm:w-auto')}>
-              {primary.label}
-            </Link>
-          </div>
-        </section>
+          </section>
+        )}
       </main>
       <PublicFooter
         name={info.serviceName}
@@ -205,6 +203,7 @@ export default async function HomePage() {
         supportContact={info.supportContact}
         regulatoryStatement={info.regulatoryStatement}
         results={info.publicResultsAvailable}
+        visitor={visitor}
       />
     </div>
   );

@@ -1,7 +1,14 @@
 import type { DraftInput } from './contracts.js';
 import type { EventPayload, EventSnapshot, TargetState } from './lifecycle.js';
 import type { InstrumentSpec } from './instrument.js';
-import type { CalculationBasis, PerformanceSummary, TradeAggregate } from './pnl.js';
+import type {
+  CalculationBasis,
+  GroupResults,
+  InstrumentRunningTotal,
+  PerformanceSummary,
+  ResultsTimeline,
+  TradeAggregate,
+} from './pnl.js';
 import type { Direction, EntryType } from './signal.js';
 import type { CloseReason, EventCategory, EventType, Priority, TradeStatus } from './status.js';
 import type {
@@ -275,6 +282,14 @@ export interface PublicPerformanceResponse extends PerformanceSummary {
   records: PublicTradeRecord[];
   /** Finished trades in these figures that an administrator took off the list. Counted, just not listed. */
   unlisted: number;
+  /** Wins, losses and breakevens per week or month, by the desk's calendar. Adds up to `results`. */
+  timeline: ResultsTimeline;
+  /** Buy signals, then sell signals; only directions with signals. Counts only: groups mix instruments. */
+  byDirection: GroupResults[];
+  /** Scalping, intraday, swing, then trades from before types existed (key null); only types with signals. */
+  byTradeType: GroupResults[];
+  /** A running total of points for each instrument, each in its own points. Unlisted trades' steps carry no ref. */
+  runningByInstrument: InstrumentRunningTotal[];
   dataResetAt: string | null;
   disclosures: {
     riskDisclosure: string;
