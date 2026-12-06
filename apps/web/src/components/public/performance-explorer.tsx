@@ -222,7 +222,7 @@ export function PerformanceExplorer({
             action={<span className="num text-sm font-semibold">{signedPoints(single.netPoints)}</span>}
           />
           <CumulativeChart
-            points={data.running.map((p) => ({ ref: p.ref, at: p.at, points: p.points }))}
+            points={data.running.map((p) => ({ ref: p.ref || 'Not listed', at: p.at, points: p.points }))}
             title={`Running total of points on ${single.symbol}`}
             unit="points"
           />
@@ -276,6 +276,13 @@ export function PerformanceExplorer({
               Show more
             </Button>
           </div>
+        )}
+        {data.unlisted > 0 && (
+          <p data-testid="unlisted-note" className="border-t border-line px-4 py-3 text-[13px] text-muted">
+            {data.unlisted === 1
+              ? '1 more finished signal is counted in every figure above but is not listed here.'
+              : `${data.unlisted} more finished signals are counted in every figure above but are not listed here.`}
+          </p>
         )}
       </Card>
 

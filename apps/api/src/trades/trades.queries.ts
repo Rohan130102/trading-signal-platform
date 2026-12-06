@@ -327,6 +327,7 @@ export class TradesQueries {
         closures: { orderBy: { createdAt: 'asc' } },
         archive: { select: { archivedAt: true } },
         removal: { include: { removedBy: { select: { name: true } } } },
+        unlisting: { include: { unlistedBy: { select: { name: true } } } },
       },
     });
     if (!row) throw notFound('Trade not found');
@@ -370,6 +371,13 @@ export class TradesQueries {
             removedAt: row.removal.removedAt.toISOString(),
             removedBy: row.removal.removedBy.name,
             reason: row.removal.reason,
+          }
+        : null,
+      publicUnlisting: row.unlisting
+        ? {
+            unlistedAt: row.unlisting.unlistedAt.toISOString(),
+            unlistedBy: row.unlisting.unlistedBy.name,
+            reason: row.unlisting.reason,
           }
         : null,
     };

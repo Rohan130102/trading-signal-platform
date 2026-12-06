@@ -15,6 +15,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { DispatchStatus } from '@/admin/parts';
+import { PublicListing } from '@/admin/PublicListing';
 import { RemoveTradeSheet } from '@/admin/RemoveTrade';
 import { TrialPanel } from '@/admin/TrialPanel';
 import { AdminScreenshots } from '@/admin/Screenshots';
@@ -309,6 +310,7 @@ export default function AdminTrade() {
               onPress={() => setRemoving(true)}
             />
           )}
+          <PublicListing trade={t} />
           <Button
             testID="publish-similar"
             label={`New signal on ${t.symbol}`}

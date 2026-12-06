@@ -178,6 +178,8 @@ export interface AdminTradeDetail extends Omit<TradeSummary, never> {
   archivedAt: string | null;
   /** Taken off subscriber screens by the Master Admin. Still counted in performance figures. */
   removal: { removedAt: string; removedBy: string; reason: string } | null;
+  /** Taken off the list on the public About Us page by an administrator. Still counted in every public figure. */
+  publicUnlisting: { unlistedAt: string; unlistedBy: string; reason: string } | null;
 }
 
 export interface SubscriptionView {
@@ -271,6 +273,8 @@ export interface PublicTradeRecord {
 export interface PublicPerformanceResponse extends PerformanceSummary {
   measurementPeriod: { from: string | null; to: string | null };
   records: PublicTradeRecord[];
+  /** Finished trades in these figures that an administrator took off the list. Counted, just not listed. */
+  unlisted: number;
   dataResetAt: string | null;
   disclosures: {
     riskDisclosure: string;
