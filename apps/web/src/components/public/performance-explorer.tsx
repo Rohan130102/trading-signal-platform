@@ -403,7 +403,7 @@ export function PerformanceExplorer({
               </section>
             )}
 
-            <RecordList key={JSON.stringify(apiQuery(filters))} records={data.records} unlisted={data.unlisted} />
+            <RecordList key={JSON.stringify(apiQuery(filters))} records={data.records} />
           </>
         )}
       </div>

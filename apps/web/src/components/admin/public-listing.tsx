@@ -85,8 +85,7 @@ function UnlistDialog({ trade, onClose }: { trade: AdminTradeDetail; onClose: ()
         <ul className="flex flex-col gap-1.5 text-[13px] text-muted">
           <li>Visitors to the About Us page no longer see it in the list of signals.</li>
           <li className="font-medium text-text">
-            Every figure on that page keeps counting it, and the page says how many signals are counted but not listed.
-            Leaving out a losing trade never improves the results.
+            Every figure on that page keeps counting it. Leaving out a losing trade never improves the results.
           </li>
           <li>Subscribers still see it as before. You can list it again at any time.</li>
           <li>Your name, the reason and the trade’s outcome are written to the audit log.</li>
