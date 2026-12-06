@@ -32,7 +32,9 @@ import {
   targetOffset,
   targetOffsets,
   targetsForEntry,
+  type TargetSource,
   type TradeCategory,
+  withDefaultTargets,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
@@ -113,6 +115,8 @@ interface FormState {
    * follow when the entry changes. Recorded when a target is typed, and never re-derived from a moved target.
    */
   offsets: (DecimalString | null)[];
+  /** Whether each manual target was filled in from the instrument's default distance or typed by hand. */
+  sources: TargetSource[];
   /** Publishing a tested trial for real: the new live trade records where it came from. */
   basedOn: { id: string; ref: string } | null;
 }
@@ -137,6 +141,7 @@ const EMPTY: FormState = {
   category: 'REGULAR',
   publishMode: 'LIVE',
   offsets: [null, null, null],
+  sources: [null, null, null],
   basedOn: null,
 };
 
@@ -293,6 +298,7 @@ function Composer() {
       targets,
       stopLoss: t.originalStopLoss ?? '',
       offsets: t.entryType === 'SINGLE' ? targetOffsets(t.entryLow, targets) : [null, null, null],
+      sources: upcoming ? [null, null, null] : ['typed', 'typed', 'typed'],
       priority: t.priority,
       category: t.category,
       commentary: t.commentary ?? '',
@@ -328,9 +334,31 @@ function Composer() {
       targets[i] = value;
       const offsets = [...f.offsets];
       offsets[i] = f.entryType === 'SINGLE' ? targetOffset(f.entryLow, value) : null;
-      return { ...f, targets, offsets };
+      const sources = [...f.sources];
+      sources[i] = 'typed';
+      return { ...f, targets, offsets, sources };
     });
   }, []);
+
+  /**
+   * Manual levels start from the instrument's default distances: targets not typed by hand read the entry plus
+   * Target 1, 2 and 3's default distance, and keep up with the entry, the direction and the instrument until typed
+   * over. The stop-loss is left to the administrator.
+   */
+  useEffect(() => {
+    setForm((f) => {
+      if (!followsEntry(f)) return f;
+      const next = withDefaultTargets({
+        spec,
+        direction: f.direction,
+        entry: f.entryLow,
+        targets: f.targets,
+        offsets: f.offsets,
+        sources: f.sources,
+      });
+      return next ? { ...f, ...next, targets: next.targets as FormState['targets'] } : f;
+    });
+  }, [spec, form.direction, form.entryLow, form.entryType, form.custom, form.sources]);
 
   const loadDraft = useCallback(
     (row: DraftRow) => {
@@ -353,6 +381,7 @@ function Composer() {
         category: d.category ?? 'REGULAR',
         publishMode: d.publishMode ?? 'LIVE',
         offsets: (d.entryType ?? 'SINGLE') === 'SINGLE' ? targetOffsets(d.entryLow ?? '', targets) : [null, null, null],
+        sources: (d.targets?.length ?? 0) > 0 || d.stopLoss ? ['typed', 'typed', 'typed'] : [null, null, null],
       });
       setDraftRef({ id: row.id, version: row.version });
       if ((d.targets?.length ?? 0) > 0 || d.commentary || d.templateId) setMode('advanced');
@@ -815,7 +844,9 @@ function Composer() {
                 computed.upcoming
                   ? 'Set when you activate the trade.'
                   : form.custom
-                    ? 'Using your own prices.'
+                    ? form.sources.includes('default')
+                      ? 'Using your own prices. Targets start at the default distances from the entry; change any of them.'
+                      : 'Using your own prices.'
                     : spec
                       ? `Automatic: ${formatPoints(spec.defaultTargetPoints)} pts target, ${formatPoints(spec.defaultStopPoints)} pts stop. 1 pt = ${spec.pointSize} ${spec.quoteCurrency} on ${spec.symbol}.`
                       : undefined
@@ -833,6 +864,7 @@ function Composer() {
                           custom: true,
                           targets: [a, b, c],
                           offsets: targetOffsets(f.entryLow, [a, b, c]),
+                          sources: [a, b, c].map((t) => (t ? 'default' : null)),
                           stopLoss: computed.auto?.stopLoss ?? '',
                         }));
                       } else {

@@ -373,6 +373,57 @@ export function fillTargetOffsets(
 }
 
 /**
+ * Where a manual target's price came from. 'default': filled in from the instrument's default distance and not
+ * changed since. 'typed': typed by hand, emptied on purpose included. null: nothing yet.
+ */
+export type TargetSource = 'default' | 'typed' | null;
+
+export interface ManualTargets {
+  targets: string[];
+  offsets: (DecimalString | null)[];
+  sources: TargetSource[];
+}
+
+/**
+ * Manual levels start where automatic ones would: once a single entry price and a direction are known, every target
+ * not typed by hand reads the entry plus the instrument's default distance for it (Target 1, 2 and 3 as configured),
+ * and keeps following the entry, the direction and the instrument until it is typed over. A target typed by hand is
+ * never filled in again: it follows the entry by its own distance (see targetsForEntry). A target the instrument has
+ * no default distance for stays empty. The stop-loss is not involved. Returns null when nothing changes, and while the
+ * entry is not a plain number yet.
+ */
+export function withDefaultTargets(input: {
+  spec: InstrumentSpec | undefined;
+  direction: Direction | null;
+  entry: string;
+  targets: readonly string[];
+  offsets: readonly (DecimalString | null)[];
+  sources: readonly TargetSource[];
+}): ManualTargets | null {
+  const entry = input.entry.trim();
+  if (!input.spec || !input.direction || !isDecimalLiteral(entry)) return null;
+  const levels = calculateLevels({ spec: input.spec, direction: input.direction, entry: singleEntry(canon(entry)) });
+  const targets = [...input.targets];
+  const offsets = [...input.offsets];
+  const sources = targets.map((_, i) => input.sources[i] ?? null);
+  let changed = false;
+  targets.forEach((target, i) => {
+    const source = sources[i];
+    if (source === 'typed' || (source === null && target.trim() !== '')) return;
+    const level = levels.targets[i];
+    const offset = level === undefined ? null : targetOffset(entry, level);
+    const next = offset === null ? '' : (targetsForEntry(entry, [''], [offset])[0] ?? '');
+    const nextSource: TargetSource = offset === null ? null : 'default';
+    if (target === next && offsets[i] === offset && source === nextSource) return;
+    targets[i] = next;
+    offsets[i] = offset;
+    sources[i] = nextSource;
+    changed = true;
+  });
+  return changed ? { targets, offsets, sources } : null;
+}
+
+/**
  * A correction to a trade that is still waiting for entry, with its targets following the corrected entry. `typed`
  * holds what was typed in each target's correction field ('' leaves that target as it is); the result is the same
  * map after the entry reads `entry` ('' keeps the published entry). A target that ends up where it already was is

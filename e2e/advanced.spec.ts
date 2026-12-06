@@ -312,6 +312,33 @@ test('a trade awaiting entry can be activated straight from the composer, beside
   expect(after.events.filter((e) => e.type === 'ENTRY_ACTIVATED')).toHaveLength(1);
 });
 
+test('manual levels: typing the entry fills in the targets from the default distances, ready to change', async ({
+  page,
+}) => {
+  await page.goto('/admin/compose');
+  await page.getByRole('radio', { name: /XAU\/USD/ }).check({ force: true });
+  await page.getByRole('radio', { name: /BUY/ }).check({ force: true });
+  await page.getByRole('radio', { name: 'Advanced' }).check({ force: true });
+  // Manual levels chosen before any price is typed.
+  await page.getByRole('button', { name: 'Edit Levels Manually' }).click();
+  await expect(page.getByLabel('Target 1')).toHaveValue('');
+  await page.getByLabel('Entry price').pressSequentially('3300');
+  // 150 points is XAU/USD's Target 1 distance here; it has none for Target 2 or 3, and the stop-loss is left to you.
+  await expect(page.getByLabel('Target 1')).toHaveValue('3450');
+  await expect(page.getByLabel('Target 2')).toHaveValue('');
+  await expect(page.getByLabel('Stop-loss')).toHaveValue('');
+  await expect(page.getByText(/Targets start at the default distances from the entry/)).toBeVisible();
+  // Not typed over yet, so it follows the direction.
+  await page.getByRole('radio', { name: /SELL/ }).check({ force: true });
+  await expect(page.getByLabel('Target 1')).toHaveValue('3150');
+  await page.getByRole('radio', { name: /BUY/ }).check({ force: true });
+  await expect(page.getByLabel('Target 1')).toHaveValue('3450');
+  // Typed over: it keeps its own distance from the entry from then on.
+  await page.getByLabel('Target 1').fill('3500');
+  await page.getByLabel('Entry price').fill('3310');
+  await expect(page.getByLabel('Target 1')).toHaveValue('3510');
+});
+
 test.describe('the SignalEx brand', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
