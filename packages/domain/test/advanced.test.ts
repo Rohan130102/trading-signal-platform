@@ -16,6 +16,10 @@ import {
   targetsForEntry,
   tradeDisclaimer,
   withAlertPrefix,
+  withDefaultTargets,
+  type Direction,
+  type InstrumentSpec,
+  type ManualTargets,
 } from '../src/index.js';
 import { FICTIONAL, XAU } from './fixtures.js';
 
@@ -153,6 +157,133 @@ describe('targets follow a manually entered entry price', () => {
       FICTIONAL,
     );
     expect(off.issues.length).toBeGreaterThan(0);
+  });
+});
+
+describe('manual targets start from the instrument defaults', () => {
+  /** Two default targets, as BTC/USD has: 150 and 220 points, 1 point = 1 USD. */
+  const TWO: InstrumentSpec = { ...XAU, symbol: 'BTC/USD', defaultTarget2Points: '220' };
+  type State = ManualTargets & { entry: string };
+  const blank: State = { entry: '', targets: ['', '', ''], offsets: [null, null, null], sources: [null, null, null] };
+
+  /** What the composer does on each keystroke in the entry field, in manual mode. */
+  function typeEntry(s: State, entry: string, spec: InstrumentSpec = TWO, direction: Direction = 'BUY'): State {
+    const moved = targetsForEntry(entry, s.targets, s.offsets);
+    const next = withDefaultTargets({ spec, direction, entry, targets: moved, offsets: s.offsets, sources: s.sources });
+    return { entry, ...(next ?? { targets: moved, offsets: s.offsets, sources: s.sources }) };
+  }
+  /** What the composer does when a target is typed. */
+  function typeTarget(s: State, i: number, value: string): State {
+    const targets = [...s.targets];
+    const offsets = [...s.offsets];
+    const sources = [...s.sources];
+    targets[i] = value;
+    offsets[i] = targetOffset(s.entry, value);
+    sources[i] = 'typed';
+    return { ...s, targets, offsets, sources };
+  }
+
+  it('fills Target 1 and Target 2 from the entry, and leaves a target with no default empty', () => {
+    const s = typeEntry(blank, '3300');
+    expect(s.targets).toEqual(['3450', '3520', '']);
+    expect(s.sources).toEqual(['default', 'default', null]);
+    expect(s.offsets).toEqual(['150', '220', null]);
+  });
+
+  it('keeps up with every keystroke of the entry, with nothing left over from the way there', () => {
+    let s = blank;
+    for (const entry of ['3', '33', '330', '3300']) s = typeEntry(s, entry);
+    expect(s.targets).toEqual(['3450', '3520', '']);
+    s = typeEntry(s, '');
+    expect(s.targets).toEqual(['3450', '3520', '']);
+    s = typeEntry(s, '3310');
+    expect(s.targets).toEqual(['3460', '3530', '']);
+  });
+
+  it('a SELL fills below the entry, and changing the direction moves targets not typed by hand', () => {
+    const sell = typeEntry(blank, '3300', TWO, 'SELL');
+    expect(sell.targets).toEqual(['3150', '3080', '']);
+    const buy = typeEntry(sell, '3300', TWO, 'BUY');
+    expect(buy.targets).toEqual(['3450', '3520', '']);
+  });
+
+  it('is exact with decimals and keeps the precision that was typed', () => {
+    expect(typeEntry(blank, '3300.50').targets).toEqual(['3450.50', '3520.50', '']);
+    // One point is ten quote units: 15 points below 2000.5 is 1850.5.
+    expect(typeEntry(blank, '2000.5', FICTIONAL, 'SELL').targets).toEqual(['1850.5', '', '']);
+  });
+
+  it('a target typed over keeps its own distance; the others keep the default', () => {
+    let s = typeEntry(blank, '3300');
+    s = typeTarget(s, 1, '3600');
+    s = typeEntry(s, '3310');
+    expect(s.targets).toEqual(['3460', '3610', '']);
+    expect(s.sources).toEqual(['default', 'typed', null]);
+    // Changing the direction moves only what was not typed by hand.
+    expect(typeEntry(s, '3310', TWO, 'SELL').targets).toEqual(['3160', '3610', '']);
+  });
+
+  it('a target emptied on purpose stays empty', () => {
+    let s = typeEntry(blank, '3300');
+    s = typeTarget(s, 1, '');
+    s = typeEntry(s, '3310');
+    expect(s.targets).toEqual(['3460', '', '']);
+  });
+
+  it('never fills over a price that is already there, such as one saved before this existed', () => {
+    const saved: State = {
+      entry: '',
+      targets: ['3500', '', ''],
+      offsets: [null, null, null],
+      sources: [null, null, null],
+    };
+    expect(typeEntry(saved, '3300').targets).toEqual(['3500', '3520', '']);
+  });
+
+  it('switching to an instrument without a Target 2 default empties the filled-in Target 2', () => {
+    const s = typeEntry(typeEntry(blank, '3300'), '3300', XAU);
+    expect(s.targets).toEqual(['3450', '', '']);
+    expect(s.sources).toEqual(['default', null, null]);
+  });
+
+  it('waits for an instrument, a direction and a plain number', () => {
+    const base = { targets: ['', '', ''], offsets: [null, null, null], sources: [null, null, null] };
+    expect(withDefaultTargets({ ...base, spec: undefined, direction: 'BUY', entry: '3300' })).toBeNull();
+    expect(withDefaultTargets({ ...base, spec: TWO, direction: null, entry: '3300' })).toBeNull();
+    expect(withDefaultTargets({ ...base, spec: TWO, direction: 'BUY', entry: '3300.' })).toBeNull();
+    // Nothing changes on a second pass, so the form settles.
+    const once = typeEntry(blank, '3300');
+    expect(withDefaultTargets({ ...once, spec: TWO, direction: 'BUY' })).toBeNull();
+  });
+
+  it('the filled-in levels are the same as the automatic ones, so they pass the same checks', () => {
+    const s = typeEntry(blank, '3300');
+    const manual = composeSignal(
+      {
+        direction: 'BUY',
+        entryType: 'SINGLE',
+        entryLow: '3300',
+        entryHigh: '',
+        custom: true,
+        targets: s.targets,
+        stopLoss: '3120',
+      },
+      TWO,
+    );
+    const auto = composeSignal(
+      {
+        direction: 'BUY',
+        entryType: 'SINGLE',
+        entryLow: '3300',
+        entryHigh: '',
+        custom: false,
+        targets: [],
+        stopLoss: '',
+      },
+      TWO,
+    );
+    expect(manual.issues).toEqual([]);
+    expect(manual.targets).toEqual(auto.targets);
   });
 });
 

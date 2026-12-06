@@ -30,7 +30,9 @@ import {
   targetOffset,
   targetOffsets,
   targetsForEntry,
+  type TargetSource,
   type TradeCategory,
+  withDefaultTargets,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -99,6 +101,8 @@ interface FormState {
    * follow when the entry changes. Recorded when a target is typed, and never re-derived from a moved target.
    */
   offsets: (DecimalString | null)[];
+  /** Whether each manual target was filled in from the instrument's default distance or typed by hand. */
+  sources: TargetSource[];
   /** Publishing a tested trial for real: the new live trade records where it came from. */
   basedOn: { id: string; ref: string } | null;
 }
@@ -122,6 +126,7 @@ const EMPTY: FormState = {
   category: 'REGULAR',
   publishMode: 'LIVE',
   offsets: [null, null, null],
+  sources: [null, null, null],
   basedOn: null,
 };
 
@@ -211,9 +216,31 @@ function Compose() {
       targets[i] = value;
       const offsets = [...f.offsets];
       offsets[i] = f.entryType === 'SINGLE' ? targetOffset(f.entryLow, value) : null;
-      return { ...f, targets, offsets };
+      const sources = [...f.sources];
+      sources[i] = 'typed';
+      return { ...f, targets, offsets, sources };
     });
   }, []);
+
+  /**
+   * Manual levels start from the instrument's default distances: targets not typed by hand read the entry plus
+   * Target 1, 2 and 3's default distance, and keep up with the entry, the direction and the instrument until typed
+   * over. The stop-loss is left to the administrator.
+   */
+  useEffect(() => {
+    setForm((f) => {
+      if (!followsEntry(f)) return f;
+      const next = withDefaultTargets({
+        spec,
+        direction: f.direction,
+        entry: f.entryLow,
+        targets: f.targets,
+        offsets: f.offsets,
+        sources: f.sources,
+      });
+      return next ? { ...f, ...next, targets: next.targets as FormState['targets'] } : f;
+    });
+  }, [spec, form.direction, form.entryLow, form.entryType, form.custom, form.sources]);
 
   // Restores work in progress: a phone call or a crash must not lose a signal being written.
   useEffect(() => {
@@ -295,6 +322,7 @@ function Compose() {
         (d.entryType ?? 'SINGLE') === 'SINGLE'
           ? targetOffsets(d.entryLow ?? '', [...(d.targets ?? []), '', '', ''].slice(0, 3))
           : [null, null, null],
+      sources: (d.targets?.length ?? 0) > 0 || d.stopLoss ? ['typed', 'typed', 'typed'] : [null, null, null],
     });
     setDraftRef({ id: draftRow.id, version: draftRow.version });
     if ((d.targets?.length ?? 0) > 0 || d.commentary || d.templateId) setAdvanced(true);
@@ -332,6 +360,7 @@ function Compose() {
       targets,
       stopLoss: t.originalStopLoss ?? '',
       offsets: t.entryType === 'SINGLE' ? targetOffsets(t.entryLow, targets) : [null, null, null],
+      sources: upcoming ? [null, null, null] : ['typed', 'typed', 'typed'],
       priority: t.priority,
       category: t.category,
       commentary: t.commentary ?? '',
@@ -653,6 +682,11 @@ function Compose() {
                     </T>
                   )}
                 </View>
+                {form.custom && form.sources.includes('default') && (
+                  <T v="caption" c="subtle" testID="compose-default-targets">
+                    Targets start at the default distances from the entry. Change any of them.
+                  </T>
+                )}
                 {form.custom ? (
                   <View style={{ gap: space.md }}>
                     {form.targets.map((value, i) => (
@@ -716,6 +750,7 @@ function Compose() {
                         custom: true,
                         targets,
                         offsets: targetOffsets(f.entryLow, targets),
+                        sources: targets.map((t) => (t ? 'default' : null)),
                         stopLoss: computed.auto?.stopLoss ?? '',
                       }));
                     } else {
