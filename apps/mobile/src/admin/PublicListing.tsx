@@ -101,8 +101,8 @@ function UnlistSheet({ trade, onClose }: { trade: AdminTradeDetail; onClose: () 
         Visitors to the About Us page no longer see it in the list of signals. Subscribers still see it as before.
       </T>
       <Notice tone="neutral" icon="stats-chart-outline" title="Still counted in every figure">
-        The page keeps counting it and says how many signals are counted but not listed, so leaving out a losing trade
-        never improves the results. You can list it again at any time.
+        The page keeps counting it, so leaving out a losing trade never improves the results. You can list it again at
+        any time.
       </Notice>
       <Field
         testID="public-unlist-reason"
