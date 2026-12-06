@@ -296,10 +296,10 @@ test('a trade awaiting entry can be activated straight from the composer, beside
   await expect(dialog.getByText(/Administrators are notified/)).toBeVisible();
   // Typing an "n" in the dialog is just typing: the page's N shortcut (Publish another) stays out of the way.
   await dialog.getByText('Add your entry, quantity or a comment').click();
-  await dialog.getByLabel('Comment').pressSequentially('Entry reached on the open');
-  await expect(dialog.getByLabel('Comment')).toHaveValue('Entry reached on the open');
+  await dialog.getByLabel('Comment').pressSequentially('Entry reached on the ope');
   await page.keyboard.press('n');
-  await expect(done).toBeVisible();
+  await expect(dialog.getByLabel('Comment')).toHaveValue('Entry reached on the open');
+  await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Activate and notify' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('Done. Trial: only administrators are notified.')).toBeVisible();
