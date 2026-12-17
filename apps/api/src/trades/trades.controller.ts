@@ -45,8 +45,8 @@ export class SubscriberTradesController {
 
   @Get('trades/active')
   @Summary('Trades live right now, with their latest effective levels')
-  async active() {
-    return { trades: await this.queries.activeTrades() };
+  async active(@Auth() auth: AuthContext) {
+    return { trades: await this.queries.activeTrades(auth.user.id) };
   }
 
   @Get('trades/history')

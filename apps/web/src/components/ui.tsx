@@ -1,6 +1,7 @@
 'use client';
 
 import * as RadixDialog from '@radix-ui/react-dialog';
+import { BUSY_TITLE } from '@signaldesk/domain';
 import { clsx } from 'clsx';
 import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
 import {
@@ -350,13 +351,25 @@ export function EmptyState({
   );
 }
 
-export function ErrorState({ error, onRetry, title }: { error: unknown; onRetry?: () => void; title?: string }) {
-  const message = error instanceof ApiError ? error.message : 'Something went wrong. Please try again.';
+export function ErrorState({
+  error,
+  onRetry,
+  title,
+  message: override,
+}: {
+  error: unknown;
+  onRetry?: () => void;
+  title?: string;
+  /** Replaces the server's message, for a state the page can explain better. */
+  message?: string;
+}) {
+  const message = override ?? (error instanceof ApiError ? error.message : 'Something went wrong. Please try again.');
+  const busy = error instanceof ApiError && error.status === 429;
   return (
     <div role="alert">
       <EmptyState
         icon={<AlertTriangle className="size-5" aria-hidden />}
-        title={title ?? 'That did not load'}
+        title={title ?? (busy ? BUSY_TITLE : 'That did not load')}
         action={onRetry && <Button onClick={onRetry}>Try again</Button>}
       >
         {message}

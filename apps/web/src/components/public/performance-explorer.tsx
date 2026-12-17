@@ -1,6 +1,9 @@
 'use client';
 
 import {
+  INSTRUMENT_TYPE_LABELS,
+  type InstrumentType,
+  isOptionType,
   POSITIONAL_RISK_NOTE,
   POSITIONAL_SUBLABEL,
   type PublicPerformanceResponse,
@@ -27,6 +30,7 @@ import {
   writeFilters,
 } from './record-filters';
 import { RecordList } from './record-list';
+import { InstrumentReturns, MonthlyReturnsChart, ReturnsFigures, TradeReturnsChart } from './record-returns';
 import { longDate } from './dates';
 import { When } from './when';
 
@@ -171,6 +175,10 @@ export function PerformanceExplorer({
   }
 
   const symbols = (base.data ?? data).instruments.map((i) => i.symbol);
+  // Types appear once an administrator has set up instruments of that type and published on them; never before.
+  const types = [...(base.data ?? data).instrumentTypes] as InstrumentType[];
+  if (filters.instrumentType && !types.includes(filters.instrumentType)) types.push(filters.instrumentType);
+  const optionsView = isOptionType(filters.instrumentType);
   if (filters.symbol && !symbols.includes(filters.symbol)) symbols.push(filters.symbol);
   const single = data.instruments.length === 1 ? data.instruments[0] : undefined;
   const notEntered = data.counts.cancelled;
@@ -255,6 +263,24 @@ export function PerformanceExplorer({
             </Select>
           )}
         </Field>
+        {types.length > 1 && (
+          <Field label="Kind of instrument" className="lg:w-44">
+            {(c) => (
+              <Select
+                {...c}
+                value={filters.instrumentType}
+                onChange={(e) => set({ instrumentType: e.target.value as RecordFilters['instrumentType'] })}
+              >
+                <option value="">All kinds</option>
+                {types.map((t) => (
+                  <option key={t} value={t}>
+                    {INSTRUMENT_TYPE_LABELS[t] ?? t}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
         <Field label="Trade type" className="lg:w-36">
           {(c) => (
             <Select
@@ -279,8 +305,8 @@ export function PerformanceExplorer({
               onChange={(e) => set({ direction: e.target.value as RecordFilters['direction'] })}
             >
               <option value="">Buy and sell</option>
-              <option value="BUY">Buy only</option>
-              <option value="SELL">Sell only</option>
+              <option value="BUY">{optionsView ? 'Options buying' : 'Buy only'}</option>
+              <option value="SELL">{optionsView ? 'Options selling' : 'Sell only'}</option>
             </Select>
           )}
         </Field>
@@ -350,6 +376,8 @@ export function PerformanceExplorer({
               </div>
             </div>
 
+            <ReturnsFigures summary={data.returns} closed={data.counts.closed} />
+
             <section aria-labelledby="timeline-title" className="rounded-xl border border-line bg-surface p-3 sm:p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2 px-1 pb-2">
                 <h3 id="timeline-title" className="text-sm font-semibold">
@@ -373,6 +401,19 @@ export function PerformanceExplorer({
                 </p>
               )}
             </section>
+
+            <TradeReturnsChart records={data.records} />
+            {(data.monthlyReturns.length > 1 || data.returnsByInstrument.length > 1) && (
+              <div
+                className={clsx(
+                  'grid gap-3',
+                  data.monthlyReturns.length > 1 && data.returnsByInstrument.length > 1 && 'lg:grid-cols-2',
+                )}
+              >
+                <MonthlyReturnsChart months={data.monthlyReturns} />
+                <InstrumentReturns rows={data.returnsByInstrument} />
+              </div>
+            )}
 
             {data.runningByInstrument.some((l) => l.points.length > 0) && (
               <section aria-labelledby="running-title">

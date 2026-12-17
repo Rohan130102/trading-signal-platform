@@ -1,17 +1,21 @@
 import { Injectable } from '@nestjs/common';
 import {
   aggregateClosures,
+  averageReturnBy,
   type Direction,
   endOfLocalDateExclusive,
   type FinishedTrade,
   localDateToInstant,
+  monthlyAverageReturn,
   type PerformanceReport,
   type PublicTradeRecord,
   type ReportTrade,
   resultsBy,
   resultsTimeline,
   runningTotals,
+  type ReturnsTrade,
   summarizePerformance,
+  summarizeReturns,
   TRADE_TYPES,
   type TradeAggregate,
   type TradeCategory,
@@ -20,7 +24,7 @@ import {
 import { env } from '../config/env.js';
 import { Prisma, PrismaService } from '../db/prisma.service.js';
 import { SettingsService } from '../settings/settings.service.js';
-import { toClosureRecord, toTradeSummary } from '../trades/mappers.js';
+import { toClosureRecord, toOptionContract, toTradeReturns, toTradeSummary } from '../trades/mappers.js';
 
 const MAX_TRADES = 5000;
 const FINISHED = new Set(['CLOSED', 'CANCELLED', 'EXPIRED']);
@@ -35,6 +39,8 @@ export interface PerformanceFilter {
   direction?: Direction;
   /** Regular and positional trades are separate records: one category at a time, never combined. */
   category: TradeCategory;
+  /** Instruments of one type, as they were when each trade was published. */
+  instrumentType?: string;
 }
 
 /**
@@ -60,6 +66,7 @@ export class PerformanceService {
       ...(filter.symbol ? { instrument: { symbol: filter.symbol } } : {}),
       ...(filter.tradeType ? { tradeType: filter.tradeType } : {}),
       ...(filter.direction ? { direction: filter.direction } : {}),
+      ...(filter.instrumentType ? { instrumentSpec: { path: ['assetClass'], equals: filter.instrumentType } } : {}),
       ...(filter.from || filter.to
         ? {
             publishedAt: {
@@ -92,8 +99,15 @@ export class PerformanceService {
           null,
         );
         const finishedAt = (row.closedAt ?? lastExit)?.toISOString() ?? null;
-        const symbol = (row.instrumentSpec as unknown as { symbol: string }).symbol;
-        return { row, aggregate, finishedAt, symbol };
+        const spec = row.instrumentSpec as unknown as {
+          symbol: string;
+          assetClass: string;
+          pricePrecision: number;
+          quoteCurrency: string;
+        };
+        // The same return the trade's own page shows: one calculation, from the trade's recorded terms.
+        const returns = toTradeReturns(row);
+        return { row, aggregate, finishedAt, symbol: spec.symbol, spec, returns };
       }),
     };
   }
@@ -110,6 +124,12 @@ export class PerformanceService {
     }));
   }
 
+  private static returnsTrades(rows: Awaited<ReturnType<PerformanceService['load']>>['rows']): ReturnsTrade[] {
+    return rows
+      .filter(({ row }) => row.status === 'CLOSED')
+      .map(({ row, finishedAt, symbol, returns }) => ({ ref: row.ref, symbol, finishedAt, returns }));
+  }
+
   async report(filter: PerformanceFilter): Promise<PerformanceReport> {
     const { rows, truncated } = await this.load(filter);
     const summary = summarizePerformance(PerformanceService.reportTrades(rows), filter.symbol || undefined);
@@ -117,15 +137,16 @@ export class PerformanceService {
       .filter(({ row }) => FINISHED.has(row.status))
       .sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))
       .slice(0, 500)
-      .map(({ row, aggregate, finishedAt }) => ({
+      .map(({ row, aggregate, finishedAt, returns }) => ({
         ...toTradeSummary(row),
         exit: aggregate?.averageExit ?? null,
         points: aggregate?.outcome === 'UNRESOLVED' ? null : (aggregate?.weightedPoints ?? null),
         outcome: aggregate && aggregate.outcome !== 'UNRESOLVED' ? aggregate.outcome : null,
         finishedAt,
         corrected: row._count.events > 0,
+        returns,
       }));
-    return { ...summary, trades, truncated };
+    return { ...summary, trades, truncated, returns: summarizeReturns(PerformanceService.returnsTrades(rows)) };
   }
 
   /** A deployment flag and a current, unrevoked approval are both required. */
@@ -142,12 +163,14 @@ export class PerformanceService {
   }
 
   /**
-   * The same report, without prices or money: counts, results and points only. Trades an administrator took off
+   * The same report, without money or position sizes: counts, results, points, the recorded entry and exit of each
+   * closed trade, and percentage returns per trade. Trades an administrator took off
    * the list are left out of `records` and nowhere else: the figures are calculated from every trade, and
    * `unlisted` says how many finished trades are counted but not listed.
    */
   async publicResults(filter: PerformanceFilter) {
     const { rows } = await this.load(filter);
+    const tz = await this.settings.timezone();
     const trades = PerformanceService.reportTrades(rows);
     const summary = summarizePerformance(trades, filter.symbol || undefined);
     const first = rows[0]?.row.publishedAt ?? null;
@@ -158,19 +181,31 @@ export class PerformanceService {
       .filter(({ row }) => row.unlisting === null)
       .sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))
       .slice(0, 1000)
-      .map(({ row, aggregate, finishedAt, symbol }) => ({
-        ref: row.ref,
-        symbol,
-        direction: row.direction,
-        tradeType: row.tradeType ?? null,
-        category: row.category,
-        status: row.status,
-        publishedAt: row.publishedAt?.toISOString() ?? null,
-        finishedAt,
-        weightedPoints: aggregate?.outcome === 'UNRESOLVED' ? null : (aggregate?.weightedPoints ?? null),
-        outcome: aggregate && aggregate.outcome !== 'UNRESOLVED' ? aggregate.outcome : null,
-        corrected: row._count.events > 0,
-      }));
+      .map(({ row, aggregate, finishedAt, symbol, spec, returns }) => {
+        // Prices of a closed trade only: a cancelled or expired signal was never entered, so it has none.
+        const closed = row.status === 'CLOSED' && aggregate !== null && aggregate.outcome !== 'UNRESOLVED';
+        return {
+          ref: row.ref,
+          symbol,
+          direction: row.direction,
+          tradeType: row.tradeType ?? null,
+          category: row.category,
+          status: row.status,
+          publishedAt: row.publishedAt?.toISOString() ?? null,
+          finishedAt,
+          weightedPoints: aggregate?.outcome === 'UNRESOLVED' ? null : (aggregate?.weightedPoints ?? null),
+          outcome: aggregate && aggregate.outcome !== 'UNRESOLVED' ? aggregate.outcome : null,
+          corrected: row._count.events > 0,
+          assetClass: spec.assetClass,
+          option: toOptionContract(row),
+          activatedAt: row.activatedAt?.toISOString() ?? null,
+          entryPrice: closed ? (returns?.entryPrice ?? null) : null,
+          exitPrice: closed ? aggregate.averageExit : null,
+          pricePrecision: spec.pricePrecision,
+          quoteCurrency: spec.quoteCurrency,
+          returns: closed ? returns : null,
+        };
+      });
     // A running total keeps every step, so it still adds up; an unlisted trade's step just carries no name.
     const unnamed = <P extends { ref: string }>(p: P): P => (unlistedRefs.has(p.ref) ? { ...p, ref: '' } : p);
     return {
@@ -179,10 +214,15 @@ export class PerformanceService {
       measurementPeriod: { from: first?.toISOString() ?? null, to: last?.toISOString() ?? null },
       records,
       unlisted: finished.length - finished.filter(({ row }) => row.unlisting === null).length,
-      timeline: resultsTimeline(trades, await this.settings.timezone()),
+      timeline: resultsTimeline(trades, tz),
       byDirection: resultsBy(trades, (t) => t.direction ?? null, ['BUY', 'SELL']),
       byTradeType: resultsBy(trades, (t) => t.tradeType ?? null, [...TRADE_TYPES, null]),
       runningByInstrument: runningTotals(trades).map(({ symbol, points }) => ({ symbol, points: points.map(unnamed) })),
+      // Net returns per trade, averaged; never added up into a portfolio figure.
+      returns: summarizeReturns(PerformanceService.returnsTrades(rows)),
+      returnsByInstrument: averageReturnBy(PerformanceService.returnsTrades(rows), (t) => t.symbol),
+      monthlyReturns: monthlyAverageReturn(PerformanceService.returnsTrades(rows), tz),
+      instrumentTypes: [...new Set(rows.map(({ spec }) => spec.assetClass))].sort(),
     };
   }
 }

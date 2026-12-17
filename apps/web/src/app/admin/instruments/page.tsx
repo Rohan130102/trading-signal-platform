@@ -1,7 +1,23 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { formatPoints, type InstrumentRow, instrumentSchema } from '@signaldesk/domain';
+import {
+  BROKERAGE_MODEL_LABELS,
+  BROKERAGE_MODELS,
+  type BrokerageModel,
+  combinedBrokeragePct,
+  defaultRoiModel,
+  EMPTY_FINANCIAL_CONFIG,
+  formatPoints,
+  INSTRUMENT_TYPE_LABELS,
+  INSTRUMENT_TYPES,
+  type InstrumentRow,
+  instrumentSchema,
+  isOptionType,
+  ROI_MODEL_LABELS,
+  type RoiModel,
+  toDec,
+} from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -44,7 +60,23 @@ const BLANK: Values = {
   active: true,
   sortOrder: 100,
   exchange: null,
+  ...EMPTY_FINANCIAL_CONFIG,
 };
+
+/** "170× · 0.07%", "Premium · 0.1%", or "Not set". */
+function returnsSummary(row: Row): string {
+  if (!row.roiModel) return 'Not set';
+  const brokerage = combinedBrokeragePct(row);
+  const charge =
+    brokerage !== null
+      ? `${brokerage.toFixed()}%`
+      : row.brokerageFixed !== null
+        ? `${row.brokerageFixed} ${row.quoteCurrency} fixed`
+        : 'no brokerage';
+  return row.roiModel === 'OPTION_PREMIUM'
+    ? `Premium · ${charge}`
+    : `${row.leverage ? `${row.leverage}×` : 'no leverage'} · ${charge}`;
+}
 
 const nullable = (v: string) => (v === '' || v === null ? null : v);
 
@@ -70,9 +102,43 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
           active: row.active,
           sortOrder: row.sortOrder,
           exchange: row.exchange,
+          roiModel: row.roiModel,
+          leverage: row.leverage,
+          brokerageModel: row.brokerageModel,
+          brokerageRoundTripPct: row.brokerageRoundTripPct,
+          brokerageEntryPct: row.brokerageEntryPct,
+          brokerageExitPct: row.brokerageExitPct,
+          brokerageFixed: row.brokerageFixed,
+          lotSize: row.lotSize,
+          referenceMargin: row.referenceMargin,
         }
       : BLANK,
   });
+  const [showReturns, setShowReturns] = useState(Boolean(row?.roiModel));
+  const assetClass = form.watch('assetClass');
+  const roiModel = form.watch('roiModel') ?? null;
+  const brokerageModel = form.watch('brokerageModel') ?? null;
+  const [split, setSplit] = useState(row?.brokerageEntryPct != null || row?.brokerageExitPct != null);
+  const leverage = form.watch('leverage');
+  const combined = form.watch('brokerageRoundTripPct');
+  const impact = (() => {
+    try {
+      if (roiModel !== 'LEVERAGED_PRICE_MOVE' || !leverage || !combined) return null;
+      return toDec(combined).times(toDec(leverage)).toFixed(2);
+    } catch {
+      return null;
+    }
+  })();
+  const decimal = (
+    name:
+      | 'leverage'
+      | 'brokerageRoundTripPct'
+      | 'brokerageEntryPct'
+      | 'brokerageExitPct'
+      | 'brokerageFixed'
+      | 'lotSize'
+      | 'referenceMargin',
+  ) => form.register(name, { setValueAs: nullable });
   const save = useMutation({
     mutationFn: (values: Values) =>
       row ? api.put(`/admin/instruments/${row.id}`, values) : api.post('/admin/instruments', values),
@@ -106,10 +172,21 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
           </Field>
           <Field label="Asset class" error={errors.assetClass?.message}>
             {(c) => (
-              <Select {...c} {...form.register('assetClass')}>
-                {['COMMODITY', 'CRYPTO', 'FOREX', 'INDEX', 'EQUITY', 'OTHER'].map((v) => (
+              <Select
+                {...c}
+                {...form.register('assetClass', {
+                  onChange: (e: { target: { value: string } }) => {
+                    // A model that does not fit the new type is cleared rather than kept by mistake.
+                    const fits = defaultRoiModel(e.target.value);
+                    const current = form.getValues('roiModel');
+                    if (current && current !== fits) form.setValue('roiModel', fits);
+                    if (isOptionType(e.target.value)) form.setValue('leverage', null);
+                  },
+                })}
+              >
+                {INSTRUMENT_TYPES.map((v) => (
                   <option key={v} value={v}>
-                    {v.charAt(0) + v.slice(1).toLowerCase()}
+                    {INSTRUMENT_TYPE_LABELS[v]}
                   </option>
                 ))}
               </Select>
@@ -118,7 +195,11 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
           <Field label="Quote currency" required error={errors.quoteCurrency?.message}>
             {(c) => <Input {...c} {...form.register('quoteCurrency')} />}
           </Field>
-          <Field label="Exchange" error={errors.exchange?.message} hint="Optional, for display.">
+          <Field
+            label="Exchange"
+            error={errors.exchange?.message}
+            hint={isOptionType(assetClass) ? 'Part of each contract, such as NSE.' : 'Optional, for display.'}
+          >
             {(c) => <Input {...c} {...form.register('exchange', { setValueAs: nullable })} />}
           </Field>
         </div>
@@ -196,6 +277,157 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
             )}
           </Field>
         </div>
+        <fieldset className="rounded-lg border border-line p-3" data-testid="returns-settings">
+          <legend className="px-1 text-[13px] font-medium text-muted">Returns: leverage and brokerage</legend>
+          {!showReturns ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-muted">
+                {row ? returnsSummary(row) : 'Not set.'} Without these, trades show points only, never a guessed return.
+              </p>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setShowReturns(true);
+                  if (!form.getValues('roiModel')) form.setValue('roiModel', defaultRoiModel(assetClass));
+                }}
+              >
+                Set up returns
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <p className="text-xs text-subtle">
+                New signals keep a copy of these settings, so changing them never alters a published trade. Enter
+                percentages as percentages: 0.07 means 0.07%.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field label="Return model" error={errors.roiModel?.message}>
+                  {(c) => (
+                    <Select
+                      {...c}
+                      {...form.register('roiModel', { setValueAs: (v: string) => (v ? (v as RoiModel) : null) })}
+                    >
+                      <option value="">Not set</option>
+                      {(isOptionType(assetClass)
+                        ? (['OPTION_PREMIUM'] as const)
+                        : (['LEVERAGED_PRICE_MOVE'] as const)
+                      ).map((m) => (
+                        <option key={m} value={m}>
+                          {ROI_MODEL_LABELS[m]}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+                {roiModel === 'LEVERAGED_PRICE_MOVE' && (
+                  <Field label="Reference leverage" error={errors.leverage?.message} hint="170 for 170×.">
+                    {(c) => (
+                      <Input {...c} className="num" inputMode="decimal" placeholder="170" {...decimal('leverage')} />
+                    )}
+                  </Field>
+                )}
+                {roiModel === 'OPTION_PREMIUM' && (
+                  <Field label="Lot size" error={errors.lotSize?.message} hint="Units per lot, such as 75.">
+                    {(c) => <Input {...c} className="num" inputMode="decimal" {...decimal('lotSize')} />}
+                  </Field>
+                )}
+                {roiModel && (
+                  <Field label="Brokerage charged as" error={errors.brokerageModel?.message}>
+                    {(c) => (
+                      <Select
+                        {...c}
+                        {...form.register('brokerageModel', {
+                          setValueAs: (v: string) => (v ? (v as BrokerageModel) : null),
+                        })}
+                      >
+                        <option value="">Not set</option>
+                        {BROKERAGE_MODELS.filter((m) => roiModel === 'OPTION_PREMIUM' || m === 'PERCENT').map((m) => (
+                          <option key={m} value={m}>
+                            {BROKERAGE_MODEL_LABELS[m]}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                )}
+              </div>
+              {roiModel && brokerageModel === 'PERCENT' && (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {!split ? (
+                    <Field
+                      label="Brokerage, entry and exit together (%)"
+                      error={errors.brokerageRoundTripPct?.message}
+                      hint="Charged once per trade."
+                    >
+                      {(c) => (
+                        <Input
+                          {...c}
+                          className="num"
+                          inputMode="decimal"
+                          placeholder="0.07"
+                          {...decimal('brokerageRoundTripPct')}
+                        />
+                      )}
+                    </Field>
+                  ) : (
+                    <>
+                      <Field label="Entry brokerage (%)" error={errors.brokerageEntryPct?.message}>
+                        {(c) => <Input {...c} className="num" inputMode="decimal" {...decimal('brokerageEntryPct')} />}
+                      </Field>
+                      <Field label="Exit brokerage (%)" error={errors.brokerageExitPct?.message}>
+                        {(c) => <Input {...c} className="num" inputMode="decimal" {...decimal('brokerageExitPct')} />}
+                      </Field>
+                    </>
+                  )}
+                  <div className="flex items-end">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        if (split) {
+                          form.setValue('brokerageEntryPct', null);
+                          form.setValue('brokerageExitPct', null);
+                        } else {
+                          form.setValue('brokerageRoundTripPct', null);
+                        }
+                        setSplit(!split);
+                      }}
+                    >
+                      {split ? 'Use one combined rate' : 'Separate entry and exit rates'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {roiModel && (brokerageModel === 'FIXED_PER_ORDER' || brokerageModel === 'FIXED_PER_LOT') && (
+                <Field
+                  label={`Fixed brokerage per order (${form.watch('quoteCurrency') || 'currency'})`}
+                  error={errors.brokerageFixed?.message}
+                  hint="Charged on entry and again on exit, for one lot."
+                >
+                  {(c) => <Input {...c} className="num" inputMode="decimal" {...decimal('brokerageFixed')} />}
+                </Field>
+              )}
+              {roiModel === 'OPTION_PREMIUM' && (
+                <Field
+                  label={`Margin per lot, for option selling (${form.watch('quoteCurrency') || 'currency'})`}
+                  error={errors.referenceMargin?.message}
+                  hint="Without it, sold options show points and premium change, but no return on margin."
+                >
+                  {(c) => <Input {...c} className="num" inputMode="decimal" {...decimal('referenceMargin')} />}
+                </Field>
+              )}
+              {impact && (
+                <p className="text-sm text-muted" data-testid="brokerage-impact">
+                  Brokerage takes <span className="num font-semibold text-text">{impact}%</span> off every trade&apos;s
+                  return ({combined}% × {leverage}), on wins and losses alike.
+                </p>
+              )}
+              {row && row.financialConfigVersion > 0 && (
+                <p className="text-xs text-subtle">Settings version {row.financialConfigVersion}.</p>
+              )}
+            </div>
+          )}
+        </fieldset>
         <div className="rounded-lg border border-line px-3">
           <Switch
             label="Available for new signals"
@@ -287,17 +519,19 @@ export default function InstrumentsPage() {
             <caption className="sr-only">Instruments</caption>
             <thead className="text-xs text-muted">
               <tr>
-                {['Symbol', 'Tick', '1 point', 'Default target', 'Default stop', 'Trades', 'Status', ''].map((h) => (
-                  <th key={h} scope="col" className="px-4 py-2.5 font-medium">
-                    {h}
-                  </th>
-                ))}
+                {['Symbol', 'Tick', '1 point', 'Default target', 'Default stop', 'Returns', 'Trades', 'Status', ''].map(
+                  (h) => (
+                    <th key={h} scope="col" className="px-4 py-2.5 font-medium">
+                      {h}
+                    </th>
+                  ),
+                )}
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-6 text-center text-muted">
+                  <td colSpan={9} className="px-4 py-6 text-center text-muted">
                     Nothing matches.
                   </td>
                 </tr>
@@ -307,7 +541,13 @@ export default function InstrumentsPage() {
                   <td className="px-4 py-2.5">
                     <span className="font-semibold">{i.symbol}</span>
                     <span className="block text-xs text-muted">
-                      {[i.displayName, i.exchange].filter(Boolean).join(' · ')}
+                      {[
+                        i.displayName,
+                        INSTRUMENT_TYPE_LABELS[i.assetClass as keyof typeof INSTRUMENT_TYPE_LABELS],
+                        i.exchange,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </span>
                   </td>
                   <td className="num px-4 py-2.5">{i.tickSize}</td>
@@ -316,6 +556,7 @@ export default function InstrumentsPage() {
                   </td>
                   <td className="num px-4 py-2.5">{formatPoints(i.defaultTargetPoints)} pts</td>
                   <td className="num px-4 py-2.5">{formatPoints(i.defaultStopPoints)} pts</td>
+                  <td className="px-4 py-2.5 text-xs text-muted">{returnsSummary(i)}</td>
                   <td className="num px-4 py-2.5">{i.tradeCount}</td>
                   <td className="px-4 py-2.5">
                     {i.archivedAt ? (

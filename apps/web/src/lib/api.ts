@@ -1,3 +1,4 @@
+import { BUSY_MESSAGE, parseRetryAfter } from '@signaldesk/domain';
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -9,6 +10,8 @@ export class ApiError extends Error {
       tradeId?: string;
       ref?: string;
     },
+    /** Seconds the server asked to wait before trying again (429). */
+    readonly retryAfterSeconds: number | null = null,
   ) {
     super(message);
   }
@@ -48,6 +51,15 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
         response.status,
         'SERVER_UNAVAILABLE',
         'The server is unavailable right now. Please try again shortly.',
+      );
+    }
+    if (response.status === 429) {
+      throw new ApiError(
+        429,
+        'RATE_LIMITED',
+        BUSY_MESSAGE,
+        error?.details,
+        parseRetryAfter(response.headers.get('retry-after')),
       );
     }
     throw new ApiError(

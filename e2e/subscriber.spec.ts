@@ -9,7 +9,7 @@ test('complete subscriber journey', async ({ page }) => {
 
   await test.step('first sign-in leads straight to Signals, with the same five places as the phone app', async () => {
     await signInFirstTime(page, sub);
-    await expect(page.getByRole('heading', { name: 'Signals' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Signals', exact: true })).toBeVisible();
     await expect(page.getByText('Live', { exact: true })).toBeVisible();
     const nav = page.getByRole('navigation', { name: 'Main' }).first();
     for (const name of ['Signals', 'Alerts', 'News', 'History', 'Account']) {

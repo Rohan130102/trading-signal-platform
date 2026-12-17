@@ -28,13 +28,13 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { formatDateTime, formatRelative, newKey, signedPoints } from '@/lib/format';
-import { formatPrice } from '@signaldesk/domain';
+import { formatPrice, tradeName } from '@signaldesk/domain';
 
 function TradeLine({ trade }: { trade: TradeSummary }) {
   return (
     <>
       <DirectionBadge direction={trade.direction} />
-      <span className="font-semibold">{trade.symbol}</span>
+      <span className="font-semibold">{tradeName(trade)}</span>
       <span className="num text-xs text-subtle">{trade.ref}</span>
       <StatusBadge status={trade.status} />
       <PositionalBadge category={trade.category} />
@@ -278,7 +278,7 @@ export default function AdminDashboard() {
                       className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 hover:bg-neutral-soft sm:px-5"
                     >
                       <DirectionBadge direction={t.direction} />
-                      <span className="font-semibold">{t.symbol}</span>
+                      <span className="font-semibold">{tradeName(t)}</span>
                       <span className="num text-xs text-subtle">{t.ref}</span>
                       <span className="num ml-auto text-[13px]">
                         {t.aggregate?.weightedPoints ? (

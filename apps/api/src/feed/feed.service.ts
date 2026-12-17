@@ -117,7 +117,7 @@ export class FeedService {
       recentUpdates: row.events.filter((e) => e.type !== 'SIGNAL_PUBLISHED').map((e) => toFeedEvent(e, row.status)),
       unread: unreadTrades.has(row.id),
       activitySeq: Number(row.lastActivitySeq ?? 0),
-      outcome: toPublicOutcome(row.closures, row.status === 'CLOSED'),
+      outcome: toPublicOutcome(row),
     }));
     return {
       cards,

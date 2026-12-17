@@ -9,6 +9,8 @@ import {
   percent,
   signedPoints,
   TERMINAL_STATUSES,
+  formatRoi,
+  tradeName,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -32,6 +34,9 @@ import {
   Timeline,
   TradeTypeBadge,
   TrialBadge,
+  OptionLine,
+  ReturnsDetails,
+  ReturnsGapNote,
 } from '@/trade';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
@@ -162,7 +167,7 @@ export default function AdminTrade() {
           <View style={styles.identity}>
             <DirectionBadge direction={t.direction} large />
             <T v="title" accessibilityRole="header">
-              {t.symbol}
+              {tradeName(t)}
             </T>
             <TradeTypeBadge type={t.tradeType} />
             <PositionalBadge category={t.category} />
@@ -173,6 +178,7 @@ export default function AdminTrade() {
           <T v="small" c="muted" num>
             Published {formatDateTime(t.publishedAt)} · Version {t.version}
           </T>
+          <OptionLine direction={t.direction} option={t.option} />
           {t.publishMode === 'TRIAL' && <TrialPanel trade={t} />}
           {t.removal && (
             <View style={{ gap: space.sm }} testID="removed-banner">
@@ -254,7 +260,12 @@ export default function AdminTrade() {
                         : 'No position recorded'
                     }
                   />
+                  {t.returns?.netRoiPct && <Stat label="Net ROI, modelled" value={formatRoi(t.returns.netRoiPct)} />}
                 </View>
+                <ReturnsGapNote returns={t.returns} />
+                {t.returns && t.returns.gap !== 'NOT_FINISHED' && t.returns.gap !== 'NO_RESULT' && (
+                  <ReturnsDetails returns={t.returns} precision={t.pricePrecision} currency={t.quoteCurrency} />
+                )}
                 {t.closures.map((closure) => (
                   <View key={closure.id} style={{ gap: 2 }}>
                     <Divider style={{ marginBottom: space.sm }} />

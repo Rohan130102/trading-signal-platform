@@ -1,3 +1,4 @@
+import { BUSY_TITLE } from '@signaldesk/domain';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, View, type ViewStyle } from 'react-native';
@@ -71,15 +72,27 @@ export function errorMessage(error: unknown): string {
   return error instanceof ApiError ? error.message : 'Something went wrong. Please try again.';
 }
 
-export function ErrorState({ error, title, onRetry }: { error: unknown; title?: string; onRetry?: () => void }) {
+export function ErrorState({
+  error,
+  title,
+  message,
+  onRetry,
+}: {
+  error: unknown;
+  title?: string;
+  /** Replaces the server's message, for a state the screen can explain better. */
+  message?: string;
+  onRetry?: () => void;
+}) {
   const offline = error instanceof ApiError && error.isNetwork;
+  const busy = error instanceof ApiError && error.status === 429;
   return (
     <View style={styles.empty} accessibilityRole="alert">
       <EmptyState
-        icon={offline ? 'cloud-offline-outline' : 'alert-circle-outline'}
-        title={title ?? (offline ? 'You appear to be offline' : 'That did not load')}
+        icon={offline ? 'cloud-offline-outline' : busy ? 'hourglass-outline' : 'alert-circle-outline'}
+        title={title ?? (offline ? 'You appear to be offline' : busy ? BUSY_TITLE : 'That did not load')}
       >
-        {errorMessage(error)}
+        {message ?? errorMessage(error)}
       </EmptyState>
       {onRetry && <Button label="Try again" icon="refresh" onPress={onRetry} testID="retry" />}
     </View>

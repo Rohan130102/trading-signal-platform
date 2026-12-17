@@ -3,7 +3,10 @@ import { DEFAULT_ANNOUNCEMENT_TEMPLATES, DEFAULT_TEMPLATES } from '@signaldesk/d
 import { createAdapter } from '../db/prisma.service.js';
 import { PrismaClient } from '../generated/prisma/client.js';
 
-/** Reference data only: instruments, templates and neutral settings. Never trades or testimonials. */
+/**
+ * Reference data only: instruments, templates and neutral settings. Never trades or testimonials. Instruments are
+ * only created when missing, never overwritten, so settings an administrator changed are kept.
+ */
 const prisma = new PrismaClient({ adapter: createAdapter(2) });
 
 const INSTRUMENTS = [
@@ -20,6 +23,12 @@ const INSTRUMENTS = [
     contractMultiplier: '1',
     unitLabel: 'oz',
     sortOrder: 10,
+    // The desk's reference settings for gold: 100x, 0.02% brokerage for entry and exit together.
+    roiModel: 'LEVERAGED_PRICE_MOVE' as const,
+    leverage: '100',
+    brokerageModel: 'PERCENT' as const,
+    brokerageRoundTripPct: '0.02',
+    financialConfigVersion: 1,
   },
   {
     symbol: 'BTC/USD',
@@ -34,6 +43,12 @@ const INSTRUMENTS = [
     contractMultiplier: '1',
     unitLabel: 'BTC',
     sortOrder: 20,
+    // 170x, 0.07% brokerage for entry and exit together.
+    roiModel: 'LEVERAGED_PRICE_MOVE' as const,
+    leverage: '170',
+    brokerageModel: 'PERCENT' as const,
+    brokerageRoundTripPct: '0.07',
+    financialConfigVersion: 1,
   },
 ];
 
