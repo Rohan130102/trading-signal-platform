@@ -1,4 +1,5 @@
 import NetInfo from '@react-native-community/netinfo';
+import { readRetryDelayMs, shouldRetryRead } from '@signaldesk/domain';
 import { focusManager, onlineManager, QueryClient } from '@tanstack/react-query';
 import { AppState } from 'react-native';
 import { ApiError } from './api';
@@ -16,7 +17,9 @@ export function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
-        retry: (count, error) => error instanceof ApiError && (error.isNetwork || error.status >= 500) && count < 2,
+        // Unreachable, failed, or asked to slow down: tried again, waiting as long as the server asked.
+        retry: (count, error) => error instanceof ApiError && shouldRetryRead(count, error),
+        retryDelay: (count, error) => readRetryDelayMs(count, error instanceof ApiError ? error : { status: 0 }),
         staleTime: 10_000,
       },
     },

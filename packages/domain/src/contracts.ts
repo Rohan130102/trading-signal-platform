@@ -21,6 +21,8 @@ import {
   TRADE_TYPES,
 } from './trade-type.js';
 import { TRAIL_INSTRUCTION_PRESETS } from './stop-loss.js';
+import { optionContractSchema } from './options.js';
+import { BROKERAGE_MODELS, INSTRUMENT_TYPES, ROI_MODELS } from './returns.js';
 
 /**
  * Request contracts shared by the API (authoritative validation) and the web app (inline feedback).
@@ -79,7 +81,8 @@ export const instrumentSchema = z.strictObject({
     .max(24)
     .regex(/^[A-Z0-9/._-]+$/, 'Use capitals, digits and / . _ -'),
   displayName: z.string().trim().min(1).max(80),
-  assetClass: z.enum(['CRYPTO', 'COMMODITY', 'FOREX', 'INDEX', 'EQUITY', 'OTHER']),
+  /** The instrument type. Options (index or stock) carry a contract on each trade. */
+  assetClass: z.enum(INSTRUMENT_TYPES),
   quoteCurrency: z.string().trim().min(2).max(8),
   pricePrecision: z.number().int().min(0).max(8),
   tickSize: priceSchema,
@@ -92,8 +95,22 @@ export const instrumentSchema = z.strictObject({
   unitLabel: z.string().trim().min(1).max(16),
   active: z.boolean().default(true),
   sortOrder: z.number().int().min(0).max(100000).default(100),
-  /** Where it trades, for display only. */
+  /** Where it trades. Part of an option contract's identity. */
   exchange: z.string().trim().max(40).nullable().default(null),
+  /*
+   * Financial settings for percentage returns. Every one is optional, and a missing one is never read as zero: results
+   * that need it say it is not configured. Percentages are entered as percentages: 0.07 means 0.07%. Older admin
+   * apps do not send them and leave them as they are (see the API).
+   */
+  roiModel: z.enum(ROI_MODELS).nullable().optional(),
+  leverage: priceSchema.nullable().optional(),
+  brokerageModel: z.enum(BROKERAGE_MODELS).nullable().optional(),
+  brokerageRoundTripPct: priceSchema.nullable().optional(),
+  brokerageEntryPct: priceSchema.nullable().optional(),
+  brokerageExitPct: priceSchema.nullable().optional(),
+  brokerageFixed: priceSchema.nullable().optional(),
+  lotSize: priceSchema.nullable().optional(),
+  referenceMargin: priceSchema.nullable().optional(),
 });
 export type InstrumentInput = z.infer<typeof instrumentSchema>;
 
@@ -123,6 +140,8 @@ export const signalFieldsSchema = z.strictObject({
    * window applies. Null: no limit.
    */
   entryExpiresAt: instant.nullable().optional(),
+  /** Required for an options instrument (expiry, strike, CE or PE), refused for any other. */
+  option: optionContractSchema.nullable().default(null),
 });
 export type SignalFields = z.infer<typeof signalFieldsSchema>;
 
@@ -180,6 +199,14 @@ export const draftSchema = z.strictObject({
   publishMode: z.enum(PUBLISH_MODES).optional(),
   templateId: z.uuid().nullable().optional(),
   commentary: comment,
+  option: z
+    .strictObject({
+      expiry: z.string().max(10).nullable().optional(),
+      strike: z.string().max(32).nullable().optional(),
+      right: z.enum(['CE', 'PE']).nullable().optional(),
+    })
+    .nullable()
+    .optional(),
 });
 export type DraftInput = z.infer<typeof draftSchema>;
 
@@ -592,6 +619,8 @@ export const performanceQuery = z.object({
   direction: z.enum(DIRECTIONS).optional(),
   /** Regular and positional trades have separate records, never combined. Trial trades are never counted. */
   category: z.enum(TRADE_CATEGORIES).default(DEFAULT_TRADE_CATEGORY),
+  /** Instruments of one type, such as index options. With `direction`, options buying or options selling. */
+  instrumentType: z.enum(INSTRUMENT_TYPES).optional(),
 });
 
 export const auditQuery = z.object({

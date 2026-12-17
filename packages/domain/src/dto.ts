@@ -23,6 +23,8 @@ import type { EnquiryChannel, EnquiryOutcome, EnquiryStatus } from './support.js
 import type { TemplateTone } from './templates.js';
 import type { LatestInstruction } from './stop-loss.js';
 import type { PublishMode, TradeCategory, TradeType } from './trade-type.js';
+import type { OptionContract } from './options.js';
+import type { FinancialConfig, ReturnsSummary, TradeReturns } from './returns.js';
 
 /** Response shapes. The API constructs these explicitly; nothing else crosses the boundary. */
 
@@ -93,6 +95,17 @@ export interface TradeSummary {
   latestInstruction: LatestInstruction | null;
   /** Screenshots attached to the trade. */
   attachmentCount: number;
+  /** The instrument type at publication, such as CRYPTO or INDEX_OPTION. */
+  assetClass: string;
+  /** Where it trades, when known. */
+  exchange: string | null;
+  /** The option contract, for an options trade; null otherwise. */
+  option: OptionContract | null;
+  /**
+   * Percentage return once the trade has fully closed, from its recorded entry and exits and the financial terms it
+   * was published with. Null where the response does not include results (lists of open trades).
+   */
+  returns?: TradeReturns | null;
 }
 
 /** A screenshot attached to a trade, as everyone allowed to see the trade sees it. */
@@ -118,6 +131,8 @@ export interface PublicOutcome {
   weightedPoints: string | null;
   outcome: TradeAggregate['outcome'];
   reason: CloseReason | null;
+  /** Net return and how it was calculated. Null until the trade has fully closed. */
+  returns: TradeReturns | null;
 }
 
 export interface TradeDetail extends TradeSummary {
@@ -275,6 +290,25 @@ export interface PublicTradeRecord {
   outcome: TradeAggregate['outcome'] | null;
   /** The record was corrected after publication. */
   corrected: boolean;
+  assetClass: string;
+  /** The option contract, for an options trade. */
+  option: OptionContract | null;
+  /** When the trade became active. */
+  activatedAt: string | null;
+  /** Of a finished trade only: the entry its result is measured from, and the exit averaged over partial exits. */
+  entryPrice: string | null;
+  exitPrice: string | null;
+  pricePrecision: number;
+  quoteCurrency: string;
+  /** Net return and its calculation. Null for trades without a result. */
+  returns: TradeReturns | null;
+}
+
+/** Average net return of a group of trades (an instrument, a month). Never a sum of percentages. */
+export interface AverageReturn {
+  key: string;
+  trades: number;
+  averageNetRoiPct: string;
 }
 
 export interface PublicPerformanceResponse extends PerformanceSummary {
@@ -290,6 +324,13 @@ export interface PublicPerformanceResponse extends PerformanceSummary {
   byTradeType: GroupResults[];
   /** A running total of points for each instrument, each in its own points. Unlisted trades' steps carry no ref. */
   runningByInstrument: InstrumentRunningTotal[];
+  /** Net returns per trade: averages, counts after charges, best and worst, with their coverage. */
+  returns: ReturnsSummary;
+  returnsByInstrument: AverageReturn[];
+  /** By calendar month in the desk's time zone, oldest first. */
+  monthlyReturns: { month: string; trades: number; averageNetRoiPct: string }[];
+  /** Instrument types that have trades in this record, for the type filter. */
+  instrumentTypes: string[];
   dataResetAt: string | null;
   disclosures: {
     riskDisclosure: string;
@@ -306,12 +347,14 @@ export interface FinishedTrade extends TradeSummary {
   outcome: TradeAggregate['outcome'] | null;
   finishedAt: string | null;
   corrected: boolean;
+  returns: TradeReturns | null;
 }
 
 /** The administrators' Performance page: one report, from the same calculation as the public results. */
 export interface PerformanceReport extends PerformanceSummary {
   trades: FinishedTrade[];
   truncated: boolean;
+  returns: ReturnsSummary;
 }
 
 export interface DraftRow {
@@ -559,11 +602,13 @@ export interface SubscribersPage {
   pageSize: number;
 }
 
-export interface InstrumentRow extends InstrumentSpec {
+export interface InstrumentRow extends InstrumentSpec, FinancialConfig {
   id: string;
   active: boolean;
   sortOrder: number;
   exchange: string | null;
+  /** Goes up by one each time a financial setting changes. New trades record the version they used. */
+  financialConfigVersion: number;
   /** Archived instruments cannot be used for new signals. Their trades keep their history. */
   archivedAt: string | null;
   /** Published trades on this instrument. */

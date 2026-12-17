@@ -1,11 +1,18 @@
 'use client';
 
 import type { TradeDetail } from '@signaldesk/domain';
-import { POSITIONAL_RISK_NOTE, STATUS_LABELS } from '@signaldesk/domain';
+import {
+  POSITIONAL_RISK_NOTE,
+  STATUS_LABELS,
+  TRADE_UNAVAILABLE_MESSAGE,
+  TRADE_UNAVAILABLE_TITLE,
+  tradeName,
+} from '@signaldesk/domain';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { OptionLine } from '@/components/returns';
 import { DirectionBadge, Levels, OutcomeSummary, StatusBadge, Timeline } from '@/components/trade';
 import {
   PositionalBadge,
@@ -46,9 +53,9 @@ export default function TradePage() {
         <ErrorState
           error={trade.error}
           onRetry={() => void trade.refetch()}
-          title={
-            trade.error instanceof ApiError && trade.error.status === 404 ? 'That trade does not exist' : undefined
-          }
+          {...(trade.error instanceof ApiError && trade.error.status === 404
+            ? { title: TRADE_UNAVAILABLE_TITLE, message: TRADE_UNAVAILABLE_MESSAGE }
+            : {})}
         />
       </>
     );
@@ -60,7 +67,7 @@ export default function TradePage() {
       <header className="mt-2">
         <div className="flex flex-wrap items-center gap-2">
           <DirectionBadge direction={t.direction} large />
-          <h1 className="text-[22px] font-semibold tracking-tight">{t.symbol}</h1>
+          <h1 className="text-[22px] font-semibold tracking-tight">{tradeName(t)}</h1>
           <TradeTypeBadge type={t.tradeType} />
           <PositionalBadge category={t.category} />
           <StatusBadge status={t.status} />
@@ -69,6 +76,7 @@ export default function TradePage() {
         <p className="mt-1 text-[13px] text-muted">
           <span className="num">{t.ref}</span> · Published {formatDateTime(t.publishedAt)}
         </p>
+        <OptionLine direction={t.direction} option={t.option} className="mt-0.5" />
         {t.category === 'POSITIONAL' && <p className="mt-1.5 text-[13px] text-gold">{POSITIONAL_RISK_NOTE}</p>}
       </header>
 
@@ -101,7 +109,7 @@ export default function TradePage() {
         )}
         {t.outcome && (
           <div className="mt-4">
-            <OutcomeSummary outcome={t.outcome} precision={t.pricePrecision} />
+            <OutcomeSummary outcome={t.outcome} precision={t.pricePrecision} currency={t.quoteCurrency} />
           </div>
         )}
       </Card>

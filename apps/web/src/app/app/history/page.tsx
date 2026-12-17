@@ -9,12 +9,14 @@ import {
   type TradeSummary,
   type TradeType,
   type TradeCategory,
+  tradeName,
 } from '@signaldesk/domain';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eraser, History as HistoryIcon, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { NetRoi } from '@/components/returns';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
 import { CategoryFilter, PositionalBadge, TradeTypeBadge, TradeTypeFilter } from '@/components/trade-extras';
 import {
@@ -209,7 +211,7 @@ export default function HistoryPage() {
                   className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-line bg-surface px-4 py-3 transition-colors hover:border-line-strong"
                 >
                   <DirectionBadge direction={t.direction} />
-                  <span className="font-semibold">{t.symbol}</span>
+                  <span className="font-semibold">{tradeName(t)}</span>
                   <TradeTypeBadge type={t.tradeType} />
                   <PositionalBadge category={t.category} />
                   <StatusBadge status={t.status} />
@@ -222,6 +224,7 @@ export default function HistoryPage() {
                   {t.outcome?.weightedPoints && (
                     <span className="num text-[13px] font-medium">{signedPoints(t.outcome.weightedPoints)}</span>
                   )}
+                  <NetRoi returns={t.outcome?.returns} className="text-[13px]" />
                   <span className="ml-auto flex items-center gap-3 text-xs text-subtle">
                     <span className="num">{t.ref}</span>
                     <time dateTime={t.publishedAt}>{formatDateTime(t.publishedAt)}</time>

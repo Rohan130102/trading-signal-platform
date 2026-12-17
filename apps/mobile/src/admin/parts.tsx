@@ -5,6 +5,7 @@ import {
   STATUS_LABELS,
   type SubscriberRow,
   type TradeSummary,
+  tradeName,
 } from '@signaldesk/domain';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -36,7 +37,7 @@ export function TradeRow({ trade }: { trade: TradeSummary }) {
     >
       <View style={styles.tradeTop}>
         <DirectionBadge direction={trade.direction} />
-        <T v="strong">{trade.symbol}</T>
+        <T v="strong">{tradeName(trade)}</T>
         <StatusBadge status={trade.status} />
         <PositionalBadge category={trade.category} />
         <TrialBadge trial={trade.publishMode === 'TRIAL'} />

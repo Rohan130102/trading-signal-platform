@@ -101,6 +101,9 @@ const card: Card = {
   stopUpdatedAt: null,
   latestInstruction: null,
   attachmentCount: 0,
+  assetClass: 'CRYPTO',
+  exchange: null,
+  option: null,
   category: 'REGULAR',
   publishMode: 'LIVE',
   recentUpdates: [

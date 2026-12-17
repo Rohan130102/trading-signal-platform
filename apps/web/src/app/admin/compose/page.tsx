@@ -35,6 +35,10 @@ import {
   type TargetSource,
   type TradeCategory,
   withDefaultTargets,
+  isOptionType,
+  OPTION_RIGHT_LABELS,
+  type OptionRight,
+  optionStrategyLabel,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
@@ -119,9 +123,14 @@ interface FormState {
   sources: TargetSource[];
   /** Publishing a tested trial for real: the new live trade records where it came from. */
   basedOn: { id: string; ref: string } | null;
+  /** Options instruments only: the contract. Buying or selling is the direction, chosen separately. */
+  option: { expiry: string; strike: string; right: OptionRight | null };
 }
 
+const NO_OPTION: FormState['option'] = { expiry: '', strike: '', right: null };
+
 const EMPTY: FormState = {
+  option: NO_OPTION,
   instrumentId: '',
   direction: null,
   tradeType: 'INTRADAY',
@@ -301,6 +310,7 @@ function Composer() {
       sources: upcoming ? [null, null, null] : ['typed', 'typed', 'typed'],
       priority: t.priority,
       category: t.category,
+      option: t.option ? { expiry: t.option.expiry, strike: t.option.strike, right: t.option.right } : NO_OPTION,
       commentary: t.commentary ?? '',
       basedOn: { id: t.id, ref: t.ref },
     });
@@ -378,6 +388,9 @@ function Composer() {
         priority: d.priority ?? 'NORMAL',
         templateId: d.templateId ?? '',
         commentary: d.commentary ?? '',
+        option: d.option
+          ? { expiry: d.option.expiry ?? '', strike: d.option.strike ?? '', right: d.option.right ?? null }
+          : NO_OPTION,
         category: d.category ?? 'REGULAR',
         publishMode: d.publishMode ?? 'LIVE',
         offsets: (d.entryType ?? 'SINGLE') === 'SINGLE' ? targetOffsets(d.entryLow ?? '', targets) : [null, null, null],
@@ -413,6 +426,7 @@ function Composer() {
       basedOnTrialId: form.basedOn?.id,
       templateId: computed.upcoming ? null : form.templateId || null,
       commentary: form.commentary.trim() || undefined,
+      option: computed.option,
     }),
     [form, computed],
   );
@@ -475,6 +489,13 @@ function Composer() {
         entryHigh: form.entryHigh.trim() || null,
         targets: form.custom ? form.targets.map((t) => t.trim()).filter(Boolean) : [],
         stopLoss: form.custom ? form.stopLoss.trim() || null : null,
+        option: isOptionType(spec?.assetClass)
+          ? {
+              expiry: form.option.expiry || null,
+              strike: form.option.strike.trim() || null,
+              right: form.option.right,
+            }
+          : null,
         priority: form.priority,
         category: form.category,
         publishMode: form.basedOn ? 'LIVE' : form.publishMode,
@@ -609,12 +630,21 @@ function Composer() {
 
   const duplicate =
     publish.error instanceof ApiError && publish.error.code === 'DUPLICATE_SIGNAL' ? publish.error : null;
-  const fieldError = (field: string) => computed.issues.find((i) => i.field === field)?.message;
+  const fieldError = (field: string) => {
+    const issue = computed.issues.find((i) => i.field === field);
+    // An option field not filled in yet is not an error: the hint under the contract says what is still needed.
+    if (issue && field.startsWith('option.') && issue.code === 'REQUIRED') return undefined;
+    return issue?.message;
+  };
   // A bad entry makes every calculated level wrong too. Only the cause is worth showing.
   const entryIsBad = computed.issues.some((i) => i.field === 'entryLow' || i.field === 'entryHigh');
   const generalIssues = entryIsBad
     ? []
-    : computed.issues.filter((i) => !(form.custom && (i.field === 'stopLoss' || i.field.startsWith('targets.'))));
+    : computed.issues.filter(
+        (i) =>
+          !i.field.startsWith('option.') &&
+          !(form.custom && (i.field === 'stopLoss' || i.field.startsWith('targets.'))),
+      );
 
   return (
     <>
@@ -744,6 +774,62 @@ function Composer() {
                 },
               ]}
             />
+
+            {isOptionType(spec?.assetClass) && (
+              <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3" data-testid="option-contract">
+                <legend className="px-1 text-[13px] font-medium text-muted">
+                  Option contract
+                  {form.direction && form.option.right && (
+                    <span className="ml-2 font-semibold text-text">
+                      {optionStrategyLabel(form.direction, form.option.right)}
+                    </span>
+                  )}
+                </legend>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Expiry" error={fieldError('option.expiry')}>
+                    {(c) => (
+                      <Input
+                        {...c}
+                        type="date"
+                        className="num h-11"
+                        value={form.option.expiry}
+                        onChange={(e) => set('option', { ...form.option, expiry: e.target.value })}
+                      />
+                    )}
+                  </Field>
+                  <Field label="Strike" error={fieldError('option.strike')}>
+                    {(c) => (
+                      <Input
+                        {...c}
+                        className="num h-11 font-semibold"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        placeholder="e.g. 24500"
+                        value={form.option.strike}
+                        onChange={(e) => set('option', { ...form.option, strike: e.target.value })}
+                      />
+                    )}
+                  </Field>
+                </div>
+                <Segmented
+                  label="Call or put"
+                  value={form.option.right}
+                  onChange={(v) => set('option', { ...form.option, right: v })}
+                  options={(['CE', 'PE'] as const).map((r) => ({
+                    value: r,
+                    label: `${r} · ${OPTION_RIGHT_LABELS[r]}`,
+                  }))}
+                />
+                {computed.issues.some((i) => i.field.startsWith('option.') && i.code === 'REQUIRED') && (
+                  <p className="text-xs text-muted" data-testid="option-missing">
+                    To continue, choose the expiry, the strike, and CE or PE.
+                  </p>
+                )}
+                <p className="text-xs text-subtle">
+                  Prices below are premiums. Buy or sell is the side taken on this contract.
+                </p>
+              </fieldset>
+            )}
 
             <div>
               <div className="mb-1.5 flex items-baseline justify-between gap-3">

@@ -4,9 +4,11 @@ import {
   type FinishedTrade,
   formatPrice,
   type PerformanceReport,
+  RETURNS_GAP_TEXT,
   POSITIONAL_SUBLABEL,
   toDec,
   type TradeCategory,
+  tradeName,
 } from '@signaldesk/domain';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { clsx } from 'clsx';
@@ -14,6 +16,8 @@ import { BarChart3 } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { CumulativeChart } from '@/components/admin/cumulative-chart';
+import { ReturnsFigures } from '@/components/public/record-returns';
+import { NetRoi } from '@/components/returns';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
 import {
   Badge,
@@ -146,6 +150,8 @@ export default function PerformancePage() {
             </dl>
           </Card>
 
+          <ReturnsFigures summary={r.returns} closed={r.counts.closed} />
+
           {!single && r.instruments.length > 1 && (
             <Card>
               <CardHeader title="By instrument" />
@@ -217,10 +223,11 @@ export default function PerformancePage() {
                       >
                         <span className="flex items-center gap-2">
                           <DirectionBadge direction={t.direction} />
-                          <span className="font-semibold">{t.symbol}</span>
+                          <span className="font-semibold">{tradeName(t)}</span>
                           <span className="num text-xs text-subtle">{t.ref}</span>
-                          <span className="ml-auto">
+                          <span className="ml-auto flex flex-col items-end">
                             <ResultCell trade={t} />
+                            <NetRoi returns={t.returns} className="text-xs" />
                           </span>
                         </span>
                         <span className="num flex items-center gap-2 text-xs text-muted">
@@ -239,7 +246,7 @@ export default function PerformancePage() {
                     <caption className="sr-only">Finished trades, newest first</caption>
                     <thead className="text-xs text-muted">
                       <tr>
-                        {['Trade', 'Side', 'Entry', 'Exit', 'Result', 'Status', 'Closed'].map((h) => (
+                        {['Trade', 'Side', 'Entry', 'Exit', 'Result', 'Net ROI', 'Status', 'Closed'].map((h) => (
                           <th key={h} scope="col" className="px-4 py-2.5 font-medium">
                             {h}
                           </th>
@@ -254,7 +261,7 @@ export default function PerformancePage() {
                               href={`/admin/trades/${t.id}`}
                               className="font-semibold underline-offset-2 hover:underline"
                             >
-                              {t.symbol}
+                              {tradeName(t)}
                             </Link>
                             <span className="num ml-2 text-xs text-subtle">{t.ref}</span>
                             {t.corrected && (
@@ -273,6 +280,18 @@ export default function PerformancePage() {
                           <td className="num px-4 py-2">{t.exit ? formatPrice(t, t.exit) : '–'}</td>
                           <td className="px-4 py-2">
                             <ResultCell trade={t} />
+                          </td>
+                          <td className="px-4 py-2">
+                            {t.returns?.netRoiPct ? (
+                              <NetRoi returns={t.returns} />
+                            ) : (
+                              <span
+                                className="text-subtle"
+                                title={t.returns?.gap ? RETURNS_GAP_TEXT[t.returns.gap] : undefined}
+                              >
+                                –
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-2">
                             <StatusBadge status={t.status} />

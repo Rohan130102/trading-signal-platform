@@ -25,7 +25,14 @@ import { Prisma, PrismaService, str } from '../db/prisma.service.js';
 import { AudienceService } from '../feed/audience.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { AttachmentsService } from '../attachments/attachments.service.js';
-import { toAdminClosure, toClosureRecord, toFeedEvent, toPublicOutcome, toTradeSummary } from './mappers.js';
+import {
+  toAdminClosure,
+  toClosureRecord,
+  toFeedEvent,
+  toPublicOutcome,
+  toTradeReturns,
+  toTradeSummary,
+} from './mappers.js';
 import { TradeExtrasService } from './trade-extras.js';
 
 const WITH_LAST = {
@@ -107,9 +114,15 @@ export class TradesQueries {
     return this.audience.unreadCount(userId);
   }
 
-  async activeTrades(): Promise<TradeSummary[]> {
+  /**
+   * Trades live right now that this person may open. The same audience rule as the trade page: a list that showed
+   * every live trade let a member whose access began after a trade was published (or who was between memberships)
+   * see it in the list and then get "not available" on opening it, and showed them its levels.
+   */
+  async activeTrades(userId: string): Promise<TradeSummary[]> {
+    const from = await this.audience.periods(userId);
     const rows = await this.prisma.trade.findMany({
-      where: { status: { in: [...LIVE_STATUSES] as TradeStatus[] }, removal: { is: null }, publishMode: 'LIVE' },
+      where: { status: { in: [...LIVE_STATUSES] as TradeStatus[] }, AND: [this.audience.tradeWhere(from)] },
       orderBy: { publishedAt: 'desc' },
       include: WITH_LAST,
     });
@@ -194,7 +207,7 @@ export class TradesQueries {
     return {
       trades: rows.map((r) => ({
         ...toTradeSummary(r, extras.get(r.id)),
-        outcome: toPublicOutcome(r.closures, r.status === 'CLOSED'),
+        outcome: toPublicOutcome(r),
         hidden: hidden.has(r.id),
         archived: r.archive !== null,
       })),
@@ -224,7 +237,7 @@ export class TradesQueries {
     return {
       ...toTradeSummary(row, extras),
       events: events.map((e) => toFeedEvent(e, row.status)),
-      outcome: toPublicOutcome(row.closures, row.status === 'CLOSED'),
+      outcome: toPublicOutcome(row),
       attachments,
       hidden,
       archived: row.archive !== null,
@@ -354,6 +367,7 @@ export class TradesQueries {
       })),
       closures: row.closures.map(toAdminClosure),
       aggregate: current.length > 0 ? aggregateClosures(current.map(toClosureRecord), row.status === 'CLOSED') : null,
+      returns: toTradeReturns(row),
       execution: row.executionEntry
         ? {
             basis: 'ADMIN_DECLARED_EXECUTION',

@@ -17,6 +17,15 @@ import {
   validateSignalLevels,
 } from './signal.js';
 import type { Priority } from './status.js';
+import {
+  canonicalContract,
+  type OptionContract,
+  optionInstrumentLabel,
+  type OptionRight,
+  optionSignalAlert,
+  validateOptionContract,
+} from './options.js';
+import { isOptionType } from './returns.js';
 import { renderTemplateText, type TemplateKind } from './templates.js';
 import { type PublishMode, type TradeCategory, type TradeType, withAlertPrefix } from './trade-type.js';
 
@@ -39,6 +48,8 @@ export interface ComposerFields {
    * single price, which always carries its levels.
    */
   levelsLater?: boolean;
+  /** Options instruments only: the contract. Typed as text; checked here and again on the server. */
+  option?: { expiry: string; strike: string; right: OptionRight | null } | null;
 }
 
 export interface ComposedSignal {
@@ -50,11 +61,53 @@ export interface ComposedSignal {
   risk: RiskSummary | null;
   /** True for an upcoming range trade: published with its entry zone only. */
   upcoming: boolean;
+  /** The contract to publish, for an options instrument whose contract is complete and valid. */
+  option: OptionContract | null;
+}
+
+/**
+ * The contract of an options signal as typed, checked on this device (the server checks again in the desk's time
+ * zone). Null for any other instrument.
+ */
+function composeOption(
+  form: ComposerFields,
+  spec: InstrumentSpec | undefined,
+  now: Date,
+): { option: OptionContract | null; issues: Issue[] } {
+  if (!spec || !isOptionType(spec.assetClass)) return { option: null, issues: [] };
+  const typed = form.option ?? { expiry: '', strike: '', right: null };
+  const issues: Issue[] = [];
+  if (!typed.expiry.trim())
+    issues.push({ field: 'option.expiry', code: 'REQUIRED', message: 'Choose the expiry date.' });
+  if (!typed.strike.trim()) issues.push({ field: 'option.strike', code: 'REQUIRED', message: 'Enter the strike.' });
+  if (!typed.right) issues.push({ field: 'option.right', code: 'REQUIRED', message: 'Choose CE or PE.' });
+  if (issues.length > 0 || !typed.right) return { option: null, issues };
+  const contract = { expiry: typed.expiry.trim(), strike: typed.strike.trim(), right: typed.right };
+  const checked = validateOptionContract(contract, {
+    pricePrecision: spec.pricePrecision,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    now,
+  });
+  return checked.length > 0 ? { option: null, issues: checked } : { option: canonicalContract(contract), issues: [] };
 }
 
 const NOT_A_NUMBER = 'Enter a plain number, such as 3300.50.';
 
-export function composeSignal(form: ComposerFields, spec: InstrumentSpec | undefined): ComposedSignal {
+export function composeSignal(
+  form: ComposerFields,
+  spec: InstrumentSpec | undefined,
+  now: Date = new Date(),
+): ComposedSignal {
+  const contract = composeOption(form, spec, now);
+  const composed = composeLevels(form, spec);
+  return {
+    ...composed,
+    option: contract.option,
+    issues: [...contract.issues, ...composed.issues],
+  };
+}
+
+function composeLevels(form: ComposerFields, spec: InstrumentSpec | undefined): Omit<ComposedSignal, 'option'> {
   const low = form.entryLow.trim();
   const high = form.entryHigh.trim();
   let entry: EntryLevels | null = null;
@@ -152,9 +205,10 @@ export function previewSignalEvent(input: {
     return null;
   }
   const comment = input.commentary.trim() || null;
+  const option = composed.option;
   const context = {
     ref: 'T-NEW',
-    instrument: spec.symbol,
+    instrument: option ? optionInstrumentLabel(spec.symbol, option) : spec.symbol,
     direction,
     // The same wording the server publishes: currency symbol and all.
     entry: entryMoneyLabel(spec, composed.entry),
@@ -165,6 +219,23 @@ export function previewSignalEvent(input: {
     targets: composed.targets.map((t) => moneyLabel(spec, t)).join(', '),
     comment,
   };
+  // The server writes a new options signal in the desk's options format; the preview shows the same.
+  const rendered =
+    option && !composed.upcoming
+      ? optionSignalAlert({
+          prefix: '',
+          priority,
+          direction,
+          symbol: spec.symbol,
+          option,
+          entry: context.entry,
+          stop: context.stop,
+          targets: composed.targets.map((t) => moneyLabel(spec, t)),
+          comment,
+        })
+      : template
+        ? { title: renderTemplateText(template.title, context), body: renderTemplateText(template.body, context) }
+        : null;
   return {
     seq: 0,
     id: 'preview',
@@ -174,14 +245,10 @@ export function previewSignalEvent(input: {
     category: 'NEW_SIGNAL',
     tone: direction === 'BUY' ? 'BUY' : 'SELL',
     priority,
-    title: template
-      ? withAlertPrefix(renderTemplateText(template.title, context), {
-          tradeType,
-          category: input.category,
-          publishMode: input.publishMode,
-        })
+    title: rendered
+      ? withAlertPrefix(rendered.title, { tradeType, category: input.category, publishMode: input.publishMode })
       : '',
-    body: template ? renderTemplateText(template.body, context) : '',
+    body: rendered?.body ?? '',
     tradeStatus: 'PUBLISHED',
     createdAt: new Date().toISOString(),
     payload: {
@@ -195,6 +262,7 @@ export function previewSignalEvent(input: {
       tradeType,
       ...(input.category === 'POSITIONAL' ? { tradeCategory: input.category } : {}),
       ...(input.publishMode === 'TRIAL' ? { trial: true as const } : {}),
+      ...(option ? { option } : {}),
       comment,
       after: {
         status: 'PUBLISHED',

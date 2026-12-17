@@ -116,7 +116,7 @@ export function OutcomeBar({
 
 /* ---------- Results by week or month ---------- */
 
-function niceStep(max: number): number {
+export function niceStep(max: number): number {
   if (max <= 4) return 1;
   const raw = max / 4;
   const magnitude = 10 ** Math.floor(Math.log10(raw));
@@ -124,7 +124,7 @@ function niceStep(max: number): number {
 }
 
 /** A bar from the baseline y0 to y1, square at the baseline and rounded at its data end. */
-function barPath(cx: number, w: number, y0: number, y1: number): string {
+export function barPath(cx: number, w: number, y0: number, y1: number): string {
   const r = Math.min(4, w / 2, Math.abs(y1 - y0));
   const l = cx - w / 2;
   const rt = cx + w / 2;
@@ -136,7 +136,7 @@ function barPath(cx: number, w: number, y0: number, y1: number): string {
  * The width a chart has on screen, so it draws at true size and its labels stay readable on a phone. A callback ref,
  * so it follows the element even when the chart appears later (for example after a filter change).
  */
-function useWidth(initial: number) {
+export function useWidth(initial: number) {
   const [width, setWidth] = useState(initial);
   const observer = useRef<ResizeObserver | null>(null);
   const ref = useCallback((el: Element | null) => {

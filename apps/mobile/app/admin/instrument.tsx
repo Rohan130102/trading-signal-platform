@@ -1,4 +1,17 @@
-import { type InstrumentRow, instrumentSchema } from '@signaldesk/domain';
+import {
+  BROKERAGE_MODEL_LABELS,
+  BROKERAGE_MODELS,
+  type BrokerageModel,
+  defaultRoiModel,
+  INSTRUMENT_TYPE_LABELS,
+  INSTRUMENT_TYPES,
+  type InstrumentRow,
+  instrumentSchema,
+  isOptionType,
+  ROI_MODEL_LABELS,
+  type RoiModel,
+  toDec,
+} from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -21,12 +34,10 @@ import {
   useToast,
 } from '@/ui';
 
-const ASSET_CLASSES = ['COMMODITY', 'FOREX', 'INDEX', 'CRYPTO', 'EQUITY', 'OTHER'] as const;
-
 interface Form {
   symbol: string;
   displayName: string;
-  assetClass: (typeof ASSET_CLASSES)[number];
+  assetClass: (typeof INSTRUMENT_TYPES)[number];
   exchange: string;
   quoteCurrency: string;
   unitLabel: string;
@@ -40,6 +51,17 @@ interface Form {
   contractMultiplier: string;
   sortOrder: string;
   active: boolean;
+  roiModel: RoiModel | null;
+  leverage: string;
+  brokerageModel: BrokerageModel | null;
+  /** Separate entry and exit rates instead of one combined rate. */
+  split: boolean;
+  brokerageRoundTripPct: string;
+  brokerageEntryPct: string;
+  brokerageExitPct: string;
+  brokerageFixed: string;
+  lotSize: string;
+  referenceMargin: string;
 }
 
 const EMPTY: Form = {
@@ -59,6 +81,16 @@ const EMPTY: Form = {
   contractMultiplier: '',
   sortOrder: '100',
   active: true,
+  roiModel: null,
+  leverage: '',
+  brokerageModel: null,
+  split: false,
+  brokerageRoundTripPct: '',
+  brokerageEntryPct: '',
+  brokerageExitPct: '',
+  brokerageFixed: '',
+  lotSize: '',
+  referenceMargin: '',
 };
 
 function fromRow(row: InstrumentRow): Form {
@@ -79,6 +111,16 @@ function fromRow(row: InstrumentRow): Form {
     contractMultiplier: row.contractMultiplier ?? '',
     sortOrder: String(row.sortOrder),
     active: row.active,
+    roiModel: row.roiModel,
+    leverage: row.leverage ?? '',
+    brokerageModel: row.brokerageModel,
+    split: row.brokerageEntryPct !== null || row.brokerageExitPct !== null,
+    brokerageRoundTripPct: row.brokerageRoundTripPct ?? '',
+    brokerageEntryPct: row.brokerageEntryPct ?? '',
+    brokerageExitPct: row.brokerageExitPct ?? '',
+    brokerageFixed: row.brokerageFixed ?? '',
+    lotSize: row.lotSize ?? '',
+    referenceMargin: row.referenceMargin ?? '',
   };
 }
 
@@ -141,6 +183,21 @@ function Editor() {
       contractMultiplier: optional(form.contractMultiplier),
       sortOrder: Number(form.sortOrder || '100'),
       active: form.active,
+      roiModel: form.roiModel,
+      leverage: form.roiModel === 'LEVERAGED_PRICE_MOVE' ? optional(form.leverage) : null,
+      brokerageModel: form.roiModel ? form.brokerageModel : null,
+      brokerageRoundTripPct:
+        form.roiModel && form.brokerageModel === 'PERCENT' && !form.split ? optional(form.brokerageRoundTripPct) : null,
+      brokerageEntryPct:
+        form.roiModel && form.brokerageModel === 'PERCENT' && form.split ? optional(form.brokerageEntryPct) : null,
+      brokerageExitPct:
+        form.roiModel && form.brokerageModel === 'PERCENT' && form.split ? optional(form.brokerageExitPct) : null,
+      brokerageFixed:
+        form.roiModel && form.brokerageModel && form.brokerageModel !== 'PERCENT'
+          ? optional(form.brokerageFixed)
+          : null,
+      lotSize: form.roiModel === 'OPTION_PREMIUM' ? optional(form.lotSize) : null,
+      referenceMargin: form.roiModel === 'OPTION_PREMIUM' ? optional(form.referenceMargin) : null,
     });
     if (!parsed.success) {
       const next: Record<string, string> = {};
@@ -153,7 +210,19 @@ function Editor() {
     save.mutate(parsed.data);
   };
 
+  const [showReturns, setShowReturns] = useState(false);
   if (id && existing.isPending) return <Loading rows={3} label="Loading instrument" />;
+  const option = isOptionType(form.assetClass);
+  const impact = (() => {
+    try {
+      if (form.roiModel !== 'LEVERAGED_PRICE_MOVE' || form.split || !form.leverage || !form.brokerageRoundTripPct) {
+        return null;
+      }
+      return toDec(form.brokerageRoundTripPct.trim()).times(toDec(form.leverage.trim())).toFixed(2);
+    } catch {
+      return null;
+    }
+  })();
   const archived = Boolean(row?.archivedAt);
   const num = { keyboardType: 'decimal-pad' as const, autoCorrect: false, num: true };
 
@@ -209,12 +278,23 @@ function Editor() {
           Category
         </T>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-          {ASSET_CLASSES.map((value) => (
+          {INSTRUMENT_TYPES.map((value) => (
             <Chip
               key={value}
-              label={value.charAt(0) + value.slice(1).toLowerCase()}
+              label={INSTRUMENT_TYPE_LABELS[value]}
               on={form.assetClass === value}
-              onPress={() => set('assetClass')(value)}
+              onPress={() =>
+                setForm((f) => {
+                  // A model that does not fit the new type is cleared rather than kept by mistake.
+                  const fits = defaultRoiModel(value);
+                  return {
+                    ...f,
+                    assetClass: value,
+                    roiModel: f.roiModel && f.roiModel !== fits ? fits : f.roiModel,
+                    leverage: isOptionType(value) ? '' : f.leverage,
+                  };
+                })
+              }
             />
           ))}
         </View>
@@ -223,7 +303,7 @@ function Editor() {
         label="Exchange"
         value={form.exchange}
         onChangeText={set('exchange')}
-        hint="Optional, for display."
+        hint={option ? 'Part of each contract, such as NSE.' : 'Optional, for display.'}
         maxLength={40}
         error={errors.exchange}
       />
@@ -313,6 +393,137 @@ function Editor() {
         hint="Optional."
         error={errors.defaultTarget3Points}
       />
+
+      <SectionTitle>Returns: leverage and brokerage</SectionTitle>
+      {!form.roiModel && !showReturns ? (
+        <View style={{ gap: space.sm }}>
+          <T v="small" c="muted">
+            Not set. Without these, trades show points only, never a guessed return.
+          </T>
+          <Button
+            testID="instrument-returns-setup"
+            label="Set up returns"
+            onPress={() => {
+              setShowReturns(true);
+              setForm((f) => ({ ...f, roiModel: defaultRoiModel(f.assetClass) }));
+            }}
+          />
+        </View>
+      ) : (
+        <View style={{ gap: space.md }} testID="instrument-returns">
+          <T v="small" c="muted">
+            New signals keep a copy of these settings, so changing them never alters a published trade. Enter
+            percentages as percentages: 0.07 means 0.07%.
+          </T>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+            <Chip label="Not set" on={!form.roiModel} onPress={() => set('roiModel')(null)} />
+            {(option ? (['OPTION_PREMIUM'] as const) : (['LEVERAGED_PRICE_MOVE'] as const)).map((m) => (
+              <Chip key={m} label={ROI_MODEL_LABELS[m]} on={form.roiModel === m} onPress={() => set('roiModel')(m)} />
+            ))}
+          </View>
+          {form.roiModel === 'LEVERAGED_PRICE_MOVE' && (
+            <Field
+              label="Reference leverage"
+              testID="instrument-leverage"
+              value={form.leverage}
+              onChangeText={set('leverage')}
+              {...num}
+              hint="170 for 170×."
+              error={errors.leverage}
+            />
+          )}
+          {form.roiModel === 'OPTION_PREMIUM' && (
+            <Field
+              label="Lot size"
+              value={form.lotSize}
+              onChangeText={set('lotSize')}
+              {...num}
+              hint="Units per lot, such as 75."
+              error={errors.lotSize}
+            />
+          )}
+          {form.roiModel && (
+            <View style={{ gap: space.sm }}>
+              <T v="small" c="muted">
+                Brokerage charged as
+              </T>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+                {BROKERAGE_MODELS.filter((m) => form.roiModel === 'OPTION_PREMIUM' || m === 'PERCENT').map((m) => (
+                  <Chip
+                    key={m}
+                    label={BROKERAGE_MODEL_LABELS[m]}
+                    on={form.brokerageModel === m}
+                    onPress={() => set('brokerageModel')(m)}
+                  />
+                ))}
+              </View>
+            </View>
+          )}
+          {form.roiModel && form.brokerageModel === 'PERCENT' && (
+            <>
+              <ToggleRow
+                label="Separate entry and exit rates"
+                hint="Off: one rate for entry and exit together."
+                value={form.split}
+                onChange={set('split')}
+              />
+              {form.split ? (
+                <>
+                  <Field
+                    label="Entry brokerage (%)"
+                    value={form.brokerageEntryPct}
+                    onChangeText={set('brokerageEntryPct')}
+                    {...num}
+                    error={errors.brokerageEntryPct}
+                  />
+                  <Field
+                    label="Exit brokerage (%)"
+                    value={form.brokerageExitPct}
+                    onChangeText={set('brokerageExitPct')}
+                    {...num}
+                    error={errors.brokerageExitPct}
+                  />
+                </>
+              ) : (
+                <Field
+                  label="Brokerage, entry and exit together (%)"
+                  testID="instrument-brokerage"
+                  value={form.brokerageRoundTripPct}
+                  onChangeText={set('brokerageRoundTripPct')}
+                  {...num}
+                  hint="Charged once per trade, such as 0.07."
+                  error={errors.brokerageRoundTripPct}
+                />
+              )}
+            </>
+          )}
+          {form.roiModel && (form.brokerageModel === 'FIXED_PER_ORDER' || form.brokerageModel === 'FIXED_PER_LOT') && (
+            <Field
+              label={`Fixed brokerage per order (${form.quoteCurrency || 'currency'})`}
+              value={form.brokerageFixed}
+              onChangeText={set('brokerageFixed')}
+              {...num}
+              hint="Charged on entry and again on exit, for one lot."
+              error={errors.brokerageFixed}
+            />
+          )}
+          {form.roiModel === 'OPTION_PREMIUM' && (
+            <Field
+              label={`Margin per lot, for option selling (${form.quoteCurrency || 'currency'})`}
+              value={form.referenceMargin}
+              onChangeText={set('referenceMargin')}
+              {...num}
+              hint="Without it, sold options show points and premium change, but no return on margin."
+              error={errors.referenceMargin}
+            />
+          )}
+          {impact && (
+            <Notice tone="neutral" icon="calculator-outline">
+              {`Brokerage takes ${impact}% off every trade's return (${form.brokerageRoundTripPct}% × ${form.leverage}), on wins and losses alike.`}
+            </Notice>
+          )}
+        </View>
+      )}
 
       <SectionTitle>Availability</SectionTitle>
       <ToggleRow

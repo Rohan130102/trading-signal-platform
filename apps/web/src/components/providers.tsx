@@ -3,6 +3,7 @@
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Toaster } from 'sonner';
+import { readRetryDelayMs, shouldRetryRead } from '@signaldesk/domain';
 import { ApiError } from '@/lib/api';
 
 function handleSessionError(error: unknown, client: () => QueryClient) {
@@ -25,8 +26,9 @@ export function Providers({ children }: { children: ReactNode }) {
       defaultOptions: {
         queries: {
           staleTime: 10_000,
-          retry: (count, error) =>
-            error instanceof ApiError && !error.isNetwork && error.status < 500 ? false : count < 2,
+          // Unreachable, failed, or asked to slow down: tried again, waiting as long as the server asked.
+          retry: (count, error) => (error instanceof ApiError ? shouldRetryRead(count, error) : count < 2),
+          retryDelay: (count, error) => readRetryDelayMs(count, error instanceof ApiError ? error : { status: 0 }),
           refetchOnReconnect: true,
           refetchOnWindowFocus: true,
         },
