@@ -139,6 +139,12 @@ Three older integration tests needed changes, each explained in the test:
   `tradeCount`.
 - A test that assumed BTC/USD had no trades now compares the filtered report with that instrument's own row.
 
+Four web end-to-end checks also changed, in `e2e/subscriber.spec.ts` and `e2e/notifications.spec.ts`. Each signs in a
+brand-new member and looked for any heading containing "Signals". Before this change, that member's list showed
+trades published before they joined, which is the bug fixed in section 1. Now the list is correctly empty and its
+heading "No Signals Yet" matched as well. The checks now match the page title "Signals" exactly; what they check is
+unchanged.
+
 **Scenarios from the specification:**
 
 | Scenario                       | Covered by                                                                                                                                                                               |
