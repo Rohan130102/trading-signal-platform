@@ -1,6 +1,13 @@
 'use client';
 
-import { type AdminEvent, type AdminTradeDetail, CLOSE_REASON_LABELS, formatPrice } from '@signaldesk/domain';
+import {
+  type AdminEvent,
+  type AdminTradeDetail,
+  CLOSE_REASON_LABELS,
+  formatPrice,
+  formatRoi,
+  tradeName,
+} from '@signaldesk/domain';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -30,6 +37,7 @@ import { ActionDialog, type ActionKind } from '@/components/admin/trade-actions'
 import { PublicListing } from '@/components/admin/public-listing';
 import { AdminScreenshots } from '@/components/admin/trade-screenshots';
 import { TrialPanel } from '@/components/admin/trial-panel';
+import { OptionLine, ReturnsDetails, ReturnsGapNote } from '@/components/returns';
 import { DirectionBadge, Levels, StatusBadge, Timeline } from '@/components/trade';
 import { PositionalBadge, TradeTypeBadge, TrialBadge } from '@/components/trade-extras';
 import { Badge, Button, Card, CardHeader, ErrorState, Kbd, Loading, Stat } from '@/components/ui';
@@ -145,7 +153,7 @@ export default function AdminTradePage() {
       <header className="mb-4 mt-2">
         <div className="flex flex-wrap items-center gap-2">
           <DirectionBadge direction={t.direction} large />
-          <h1 className="text-[22px] font-semibold tracking-tight">{t.symbol}</h1>
+          <h1 className="text-[22px] font-semibold tracking-tight">{tradeName(t)}</h1>
           <TradeTypeBadge type={t.tradeType} />
           <PositionalBadge category={t.category} />
           <TrialBadge trial={t.publishMode === 'TRIAL'} />
@@ -155,6 +163,7 @@ export default function AdminTradePage() {
         <p className="mt-1 text-[13px] text-muted">
           <span className="num">{t.ref}</span> · Published {formatDateTime(t.publishedAt)} · Version {t.version}
         </p>
+        <OptionLine direction={t.direction} option={t.option} className="mt-0.5" />
       </header>
       {t.publishMode === 'TRIAL' && <TrialPanel trade={t} />}
       {t.removal && (
@@ -228,7 +237,14 @@ export default function AdminTradePage() {
                       : 'No position recorded'
                   }
                 />
+                {t.returns?.netRoiPct && <Stat label="Net ROI, modelled" value={formatRoi(t.returns.netRoiPct)} />}
               </dl>
+              {t.returns && t.returns.gap !== 'NOT_FINISHED' && t.returns.gap !== 'NO_RESULT' && (
+                <div className="border-t border-line px-4 pb-3">
+                  <ReturnsGapNote returns={t.returns} />
+                  <ReturnsDetails returns={t.returns} precision={t.pricePrecision} currency={t.quoteCurrency} />
+                </div>
+              )}
               <div
                 className="overflow-x-auto border-t border-line"
                 role="region"

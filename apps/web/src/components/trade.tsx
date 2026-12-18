@@ -6,6 +6,8 @@ import {
   type Direction,
   type FeedEvent,
   formatPrice,
+  formatRoi,
+  tradeName,
   type PublicOutcome,
   STATUS_LABELS,
   type TargetState,
@@ -28,6 +30,7 @@ import {
 import Link from 'next/link';
 import { type ReactNode, useSyncExternalStore } from 'react';
 import { formatClock, formatDateTime, formatFull, formatRelative, percent, signedPoints } from '@/lib/format';
+import { OptionLine, ReturnsDetails, ReturnsGapNote, roiTone } from './returns';
 import { InstructionNote, PositionalBadge, TradeTypeBadge, TrialBadge } from './trade-extras';
 import { Badge } from './ui';
 
@@ -268,6 +271,24 @@ function ChangeLine({ event }: { event: FeedEvent }) {
             <span className="num">{signedPoints(p.movementPoints)}</span>
           </span>
         )}
+        {event.type === 'TRADE_CLOSED' && p.tradeResultPoints && (
+          <span className="mt-0.5 block text-[13px]" data-testid="closed-result">
+            <span className="text-muted">Trade result </span>
+            <span className="num font-semibold">{signedPoints(p.tradeResultPoints)}</span>
+            {p.tradeNetRoiPct && (
+              <span
+                className={clsx(
+                  'num ml-2 font-semibold',
+                  roiTone(p.tradeNetRoiPct) === 'success' && 'text-success',
+                  roiTone(p.tradeNetRoiPct) === 'stop' && 'text-stop',
+                )}
+              >
+                {formatRoi(p.tradeNetRoiPct)}
+                <span className="ml-1 text-xs font-medium text-muted">net ROI</span>
+              </span>
+            )}
+          </span>
+        )}
       </p>
     );
   }
@@ -355,7 +376,9 @@ export function FeedCard({ event, fresh }: { event: FeedEvent; fresh?: boolean }
       ) : (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {direction && <DirectionBadge direction={direction} large={isNew} />}
-          <span className={clsx('font-semibold', isNew ? 'text-[17px]' : 'text-[15px]')}>{p.symbol}</span>
+          <span className={clsx('font-semibold', isNew ? 'text-[17px]' : 'text-[15px]')}>
+            {p.symbol ? tradeName({ symbol: p.symbol, option: p.option }) : null}
+          </span>
           {isNew && <TradeTypeBadge type={p.tradeType} />}
           {isNew && <PositionalBadge category={p.tradeCategory} />}
           {!isNew && event.tradeStatus && <StatusBadge status={event.tradeStatus} />}
@@ -430,7 +453,7 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
     >
       <div className="flex flex-wrap items-center gap-2">
         <DirectionBadge direction={trade.direction} large />
-        <span className="text-[17px] font-semibold">{trade.symbol}</span>
+        <span className="text-[17px] font-semibold">{tradeName(trade)}</span>
         <TradeTypeBadge type={trade.tradeType} />
         <PositionalBadge category={trade.category} />
         <TrialBadge trial={trade.publishMode === 'TRIAL'} />
@@ -442,6 +465,7 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
         {trade.priority === 'PRIORITY' && <Badge tone="update">Priority</Badge>}
         <span className="num ml-auto text-xs text-subtle">{trade.ref}</span>
       </div>
+      <OptionLine direction={trade.direction} option={trade.option} className="mt-1.5" />
       <div className="mt-3">
         <Levels
           precision={trade.pricePrecision}
@@ -526,8 +550,17 @@ export function Timeline({
   );
 }
 
-/** How a trade finished: its result and exit. */
-export function OutcomeSummary({ outcome, precision }: { outcome: PublicOutcome; precision: number }) {
+/** How a trade finished: its result, exit and net return, with the calculation on request. */
+export function OutcomeSummary({
+  outcome,
+  precision,
+  currency = 'USD',
+}: {
+  outcome: PublicOutcome;
+  precision: number;
+  currency?: string;
+}) {
+  const returns = outcome.returns;
   const label = { WIN: 'Win', LOSS: 'Loss', BREAKEVEN: 'Breakeven', UNRESOLVED: null }[outcome.outcome];
   const tone = { WIN: 'success', LOSS: 'stop', BREAKEVEN: 'neutral', UNRESOLVED: 'neutral' }[outcome.outcome] as
     'success' | 'stop' | 'neutral';
@@ -545,8 +578,15 @@ export function OutcomeSummary({ outcome, precision }: { outcome: PublicOutcome;
           />
         )}
         {outcome.weightedPoints && <PriceCell label="Result" value={signedPoints(outcome.weightedPoints)} />}
+        {returns?.netRoiPct && (
+          <PriceCell label="Net ROI" value={formatRoi(returns.netRoiPct)} tone={roiTone(returns.netRoiPct)} />
+        )}
         {outcome.closedFraction !== '1' && <PriceCell label="Closed so far" value={percent(outcome.closedFraction)} />}
       </dl>
+      <ReturnsGapNote returns={returns} />
+      {returns && returns.gap !== 'NOT_FINISHED' && returns.gap !== 'NO_RESULT' && (
+        <ReturnsDetails returns={returns} precision={precision} currency={currency} />
+      )}
     </div>
   );
 }

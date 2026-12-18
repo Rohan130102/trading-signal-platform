@@ -3,6 +3,7 @@ import {
   enablePush,
   listenForNotifications,
   readPushStatus,
+  resetPushTokenTracking,
   setAppBadge,
   syncPushToken,
   unregisterThisDevice,
@@ -75,6 +76,7 @@ const TOKEN = 'ExponentPushToken[abcdefgh12345678]';
 
 beforeEach(() => {
   jest.clearAllMocks();
+  resetPushTokenTracking();
   mockStore.clear();
   mockConfig.IN_EXPO_GO = false;
   mockDevice.isDevice = true;
@@ -179,6 +181,54 @@ describe('staying registered', () => {
     mockApi.post.mockClear();
     await syncPushToken();
     expect(mockApi.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('a token event caused by asking for the token does not register again (the December 2026 loop)', async () => {
+    // On Android, expo-notifications announces the device token as a token event every time the app asks for it.
+    // Re-registering on that event asked again, which announced again: hundreds of registrations a minute.
+    mockN.getPermissionsAsync.mockResolvedValue({ status: 'granted' });
+    let listener: ((token: unknown) => void) | null = null;
+    mockN.addPushTokenListener.mockImplementation(((fn: (token: unknown) => void) => {
+      listener = fn;
+      return { remove: jest.fn() };
+    }) as never);
+    mockN.getExpoPushTokenAsync.mockImplementation(async () => {
+      listener?.({ type: 'android', data: 'fcm-token-1' });
+      return { data: TOKEN };
+    });
+    const stop = listenForNotifications(jest.fn(), jest.fn());
+    await syncPushToken();
+    // Let any registration the echo would have started run to the end.
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+    expect(mockN.getExpoPushTokenAsync).toHaveBeenCalledTimes(1);
+
+    // The same token announced again later: still nothing to send.
+    listener!({ type: 'android', data: 'fcm-token-1' });
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+
+    // A real change of token registers once.
+    mockN.getExpoPushTokenAsync.mockImplementation(async () => {
+      listener?.({ type: 'android', data: 'fcm-token-2' });
+      return { data: 'ExponentPushToken[changed000000000]' };
+    });
+    listener!({ type: 'android', data: 'fcm-token-2' });
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    expect(mockApi.post).toHaveBeenCalledTimes(2);
+    expect(mockApi.post).toHaveBeenLastCalledWith(
+      '/push/devices',
+      expect.objectContaining({ token: 'ExponentPushToken[changed000000000]' }),
+    );
+    stop();
+  });
+
+  it('calls made while a registration is running share it', async () => {
+    mockN.getPermissionsAsync.mockResolvedValue({ status: 'granted' });
+    await Promise.all([syncPushToken(), syncPushToken(), syncPushToken()]);
+    expect(mockApi.post).toHaveBeenCalledTimes(1);
+    await syncPushToken();
+    expect(mockApi.post).toHaveBeenCalledTimes(2);
   });
 
   it('signing out removes this device while the session can still prove who is asking', async () => {

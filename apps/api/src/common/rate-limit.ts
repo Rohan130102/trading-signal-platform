@@ -24,22 +24,36 @@ class MinuteCounters {
   }
 }
 
+/** A phone registers for alerts once at sign-in and again when its push token changes: a few times a day. */
+export const DEVICE_REGISTRATIONS_PER_MINUTE = 30;
+
+function isDeviceRegistration(req: Request): boolean {
+  return req.method === 'POST' && /^\/api\/v\d+\/push\/devices\/?$/.test(req.path);
+}
+
 /**
  * Mobile networks put many people behind one public address, so subscribers who all open the app after
  * a signal must not use up one shared allowance. A session that has passed authentication counts on its
  * own. Everything else counts against its address: anonymous requests, and any credential not yet proven.
  * Validating a credential needs the database, so a made-up one earns nothing here and cannot be used to
  * get round the address limit.
+ *
+ * A signed-in session's alert registrations have their own small allowance and do not use the session's main one.
+ * App versions before December 2026 could re-register in a loop (several hundred a minute), which used up the
+ * session's allowance so the trade it was opening failed with "too many requests". Those phones now hit only the
+ * registration allowance, and everything else they ask for keeps working.
  */
 export function rateLimiter(limitPerMinute: number, sessionCookie: string) {
   const addresses = new MinuteCounters();
   const sessions = new MinuteCounters();
+  const registrations = new MinuteCounters();
   const trustedUntil = new Map<string, number>();
 
   setInterval(() => {
     const now = Date.now();
     addresses.sweep(now);
     sessions.sweep(now);
+    registrations.sweep(now);
     for (const [key, until] of trustedUntil) if (until <= now) trustedUntil.delete(key);
   }, WINDOW_MS).unref();
 
@@ -50,8 +64,14 @@ export function rateLimiter(limitPerMinute: number, sessionCookie: string) {
     // Hashed so that this long-lived map never holds a usable credential.
     const session = credential ? createHash('sha256').update(credential).digest('base64url') : null;
     const trusted = session !== null && (trustedUntil.get(session) ?? 0) > now;
-    const entry = trusted ? sessions.hit(session, now) : addresses.hit(req.ip ?? 'unknown', now);
-    if (entry.count > limitPerMinute) {
+    const ownAllowance = trusted && isDeviceRegistration(req);
+    const entry = ownAllowance
+      ? registrations.hit(session, now)
+      : trusted
+        ? sessions.hit(session, now)
+        : addresses.hit(req.ip ?? 'unknown', now);
+    const limit = ownAllowance ? Math.min(limitPerMinute, DEVICE_REGISTRATIONS_PER_MINUTE) : limitPerMinute;
+    if (entry.count > limit) {
       res.setHeader('Retry-After', String(Math.ceil((entry.resetAt - now) / 1000)));
       res.status(429).json({
         error: { code: 'RATE_LIMITED', message: 'Too many requests. Please slow down and try again shortly.' },

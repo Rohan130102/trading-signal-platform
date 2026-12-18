@@ -1,8 +1,17 @@
 'use client';
 
-import { type PublicTradeRecord, signedPoints, STATUS_LABELS } from '@signaldesk/domain';
-import { Search } from 'lucide-react';
-import { useState } from 'react';
+import {
+  formatDateTime,
+  formatPrice,
+  type PublicTradeRecord,
+  signedPoints,
+  STATUS_LABELS,
+  tradeName,
+} from '@signaldesk/domain';
+import { clsx } from 'clsx';
+import { ChevronDown, Search } from 'lucide-react';
+import { Fragment, useState } from 'react';
+import { NetRoi, OptionLine, ReturnsDetails, ReturnsGapNote } from '@/components/returns';
 import { DirectionBadge } from '@/components/trade';
 import { TradeTypeBadge } from '@/components/trade-extras';
 import { Button, Input, Segmented } from '@/components/ui';
@@ -39,6 +48,58 @@ function Result({ record }: { record: PublicTradeRecord }) {
 
 const PAGE = 25;
 
+const keyOf = (r: PublicTradeRecord) => `${r.ref}-${r.publishedAt}`;
+
+/** "3,301.20 → 3,315.00", or the entry alone while there is no exit. */
+function prices(r: PublicTradeRecord): string {
+  if (!r.entryPrice) return '–';
+  const fmt = (v: string) => formatPrice({ pricePrecision: r.pricePrecision }, v);
+  return r.exitPrice ? `${fmt(r.entryPrice)} → ${fmt(r.exitPrice)}` : fmt(r.entryPrice);
+}
+
+/** Everything recorded about one finished trade: contract, prices and times, and how its return was calculated. */
+function RecordDetails({ record }: { record: PublicTradeRecord }) {
+  const fmt = (v: string) => formatPrice({ pricePrecision: record.pricePrecision }, v);
+  const rows: [string, string][] = [
+    ['Entry', record.entryPrice ? fmt(record.entryPrice) : '–'],
+    ['Entered', record.activatedAt ? formatDateTime(record.activatedAt) : '–'],
+    ['Exit', record.exitPrice ? fmt(record.exitPrice) : '–'],
+    ['Closed', record.finishedAt ? formatDateTime(record.finishedAt) : '–'],
+    ['Points', record.weightedPoints ? signedPoints(record.weightedPoints) : '–'],
+  ];
+  return (
+    <div className="flex flex-col gap-2" data-testid="record-details">
+      <OptionLine direction={record.direction ?? 'BUY'} option={record.direction ? record.option : null} />
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-5">
+        {rows.map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-xs text-muted">{label}</dt>
+            <dd className="num">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <ReturnsGapNote returns={record.returns} />
+      {record.returns && record.returns.gap !== 'NOT_FINISHED' && record.returns.gap !== 'NO_RESULT' && (
+        <ReturnsDetails returns={record.returns} precision={record.pricePrecision} currency={record.quoteCurrency} />
+      )}
+    </div>
+  );
+}
+
+function Toggle({ open, onClick, label }: { open: boolean; onClick: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-expanded={open}
+      aria-label={label}
+      className="inline-flex size-8 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-text"
+    >
+      <ChevronDown className={clsx('size-4 transition-transform', open && 'rotate-180')} aria-hidden />
+    </button>
+  );
+}
+
 /**
  * Every finished signal in the current filters, newest first. The outcome buttons and the search only narrow this
  * list; the figures above always count every signal in the filters.
@@ -47,12 +108,17 @@ export function RecordList({ records }: { records: PublicTradeRecord[] }) {
   const [view, setView] = useState<View>('ALL');
   const [term, setTerm] = useState('');
   const [shown, setShown] = useState(PAGE);
+  const [opened, setOpened] = useState<string | null>(null);
+  const toggle = (r: PublicTradeRecord) => setOpened((o) => (o === keyOf(r) ? null : keyOf(r)));
   const count = (v: View) => records.filter((r) => viewOf(r) === v).length;
   const q = term.trim().toLowerCase();
   const visible = records.filter(
     (r) =>
       (view === 'ALL' || viewOf(r) === view) &&
-      (!q || (r.ref ?? '').toLowerCase().includes(q) || r.symbol.toLowerCase().includes(q)),
+      (!q ||
+        (r.ref ?? '').toLowerCase().includes(q) ||
+        r.symbol.toLowerCase().includes(q) ||
+        tradeName(r).toLowerCase().includes(q)),
   );
   const options: { value: View; label: string }[] = [
     { value: 'ALL', label: `All ${records.length}` },
@@ -68,7 +134,10 @@ export function RecordList({ records }: { records: PublicTradeRecord[] }) {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold">Every completed signal</h3>
-            <p className="mt-0.5 text-[13px] text-muted">Newest first, wins and losses alike.</p>
+            <p className="mt-0.5 text-[13px] text-muted">
+              Newest first, wins and losses alike. Open a signal for its prices, times and how its return was
+              calculated.
+            </p>
           </div>
           <label className="relative w-full sm:w-56">
             <span className="sr-only">Find a signal by reference or instrument</span>
@@ -120,11 +189,15 @@ export function RecordList({ records }: { records: PublicTradeRecord[] }) {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-semibold">{r.symbol}</span>
+                    <span className="truncate font-semibold">{tradeName(r)}</span>
                     {r.direction && <DirectionBadge direction={r.direction} />}
                   </span>
-                  <Result record={r} />
+                  <span className="flex flex-col items-end gap-0.5">
+                    <Result record={r} />
+                    <NetRoi returns={r.returns} className="text-[13px]" />
+                  </span>
                 </div>
+                {r.entryPrice && <p className="num text-xs text-muted">{prices(r)}</p>}
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
                   <span className="num">{r.ref}</span>
                   {r.tradeType && <TradeTypeBadge type={r.tradeType} />}
@@ -132,7 +205,15 @@ export function RecordList({ records }: { records: PublicTradeRecord[] }) {
                   <span className="num ml-auto">
                     <When iso={r.finishedAt} />
                   </span>
+                  {r.status === 'CLOSED' && (
+                    <Toggle
+                      open={opened === keyOf(r)}
+                      onClick={() => toggle(r)}
+                      label={`Details of ${r.ref ?? tradeName(r)}`}
+                    />
+                  )}
                 </div>
+                {opened === keyOf(r) && <RecordDetails record={r} />}
               </li>
             ))}
           </ul>
@@ -147,42 +228,66 @@ export function RecordList({ records }: { records: PublicTradeRecord[] }) {
               <caption className="sr-only">Completed signals, newest first</caption>
               <thead className="text-xs text-muted">
                 <tr>
-                  {['Signal', 'Instrument', 'Side', 'Type', 'Result', 'Finished'].map((h) => (
-                    <th key={h} scope="col" className="px-4 py-2.5 font-medium">
-                      {h}
-                    </th>
-                  ))}
+                  {['Signal', 'Instrument', 'Side', 'Type', 'Entry → exit', 'Result', 'Net ROI', 'Finished', ''].map(
+                    (h) => (
+                      <th key={h} scope="col" className="px-4 py-2.5 font-medium">
+                        {h}
+                      </th>
+                    ),
+                  )}
                 </tr>
               </thead>
               <tbody>
                 {visible.slice(0, shown).map((r) => (
-                  <tr key={`${r.ref}-${r.publishedAt}`} className="border-t border-line">
-                    <td className="num px-4 py-2">
-                      {r.ref}
-                      {r.corrected && (
-                        <span className="ml-2 rounded bg-bg px-1.5 py-0.5 font-sans text-[11px] font-medium text-muted">
-                          Corrected
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2 font-medium">{r.symbol}</td>
-                    <td className="px-4 py-2">
-                      {r.direction ? (
-                        <DirectionBadge direction={r.direction} />
-                      ) : (
-                        <span className="text-subtle">–</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2">
-                      {r.tradeType ? <TradeTypeBadge type={r.tradeType} /> : <span className="text-subtle">–</span>}
-                    </td>
-                    <td className="px-4 py-2">
-                      <Result record={r} />
-                    </td>
-                    <td className="num px-4 py-2 text-muted">
-                      <When iso={r.finishedAt} />
-                    </td>
-                  </tr>
+                  <Fragment key={keyOf(r)}>
+                    <tr className="border-t border-line">
+                      <td className="num px-4 py-2">
+                        {r.ref}
+                        {r.corrected && (
+                          <span className="ml-2 rounded bg-bg px-1.5 py-0.5 font-sans text-[11px] font-medium text-muted">
+                            Corrected
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2 font-medium">{tradeName(r)}</td>
+                      <td className="px-4 py-2">
+                        {r.direction ? (
+                          <DirectionBadge direction={r.direction} />
+                        ) : (
+                          <span className="text-subtle">–</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2">
+                        {r.tradeType ? <TradeTypeBadge type={r.tradeType} /> : <span className="text-subtle">–</span>}
+                      </td>
+                      <td className="num px-4 py-2 text-muted">{prices(r)}</td>
+                      <td className="px-4 py-2">
+                        <Result record={r} />
+                      </td>
+                      <td className="px-4 py-2">
+                        {r.returns?.netRoiPct ? <NetRoi returns={r.returns} /> : <span className="text-subtle">–</span>}
+                      </td>
+                      <td className="num px-4 py-2 text-muted">
+                        <When iso={r.finishedAt} />
+                      </td>
+                      <td className="px-2 py-1 text-right">
+                        {r.status === 'CLOSED' && (
+                          <Toggle
+                            open={opened === keyOf(r)}
+                            onClick={() => toggle(r)}
+                            label={`Details of ${r.ref ?? tradeName(r)}`}
+                          />
+                        )}
+                      </td>
+                    </tr>
+                    {opened === keyOf(r) && (
+                      <tr className="bg-bg/40">
+                        <td colSpan={9} className="whitespace-normal px-4 py-3">
+                          <RecordDetails record={r} />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

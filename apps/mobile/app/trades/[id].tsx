@@ -1,5 +1,11 @@
 import type { TradeDetail } from '@signaldesk/domain';
-import { formatDateTime, POSITIONAL_RISK_NOTE } from '@signaldesk/domain';
+import {
+  formatDateTime,
+  POSITIONAL_RISK_NOTE,
+  TRADE_UNAVAILABLE_MESSAGE,
+  TRADE_UNAVAILABLE_TITLE,
+  tradeName,
+} from '@signaldesk/domain';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams } from 'expo-router';
@@ -13,6 +19,7 @@ import { ScreenshotStrip } from '@/trade/Screenshots';
 import {
   DirectionBadge,
   Levels,
+  OptionLine,
   OutcomeSummary,
   PositionalBadge,
   StatusBadge,
@@ -134,9 +141,9 @@ export default function TradeScreen() {
         {trade.isError && (
           <ErrorState
             error={trade.error}
-            title={
-              trade.error instanceof ApiError && trade.error.status === 404 ? 'That trade is not available' : undefined
-            }
+            {...(trade.error instanceof ApiError && trade.error.status === 404
+              ? { title: TRADE_UNAVAILABLE_TITLE, message: TRADE_UNAVAILABLE_MESSAGE }
+              : {})}
             onRetry={() => void trade.refetch()}
           />
         )}
@@ -146,7 +153,7 @@ export default function TradeScreen() {
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm }}>
               <DirectionBadge direction={t.direction} large />
               <T v="title" accessibilityRole="header">
-                {t.symbol}
+                {tradeName(t)}
               </T>
               <TradeTypeBadge type={t.tradeType} />
               <PositionalBadge category={t.category} />
@@ -157,6 +164,7 @@ export default function TradeScreen() {
                 </Badge>
               )}
             </View>
+            <OptionLine direction={t.direction} option={t.option} />
             {t.category === 'POSITIONAL' && (
               <T v="small" style={{ color: c.gold }} testID="positional-note">
                 {POSITIONAL_RISK_NOTE}
@@ -215,7 +223,9 @@ export default function TradeScreen() {
                 {t.closedAt ? ` · Closed ${formatDateTime(t.closedAt)}` : ''}
               </T>
             </Card>
-            {t.outcome && <OutcomeSummary outcome={t.outcome} precision={t.pricePrecision} />}
+            {t.outcome && (
+              <OutcomeSummary outcome={t.outcome} precision={t.pricePrecision} currency={t.quoteCurrency} />
+            )}
             <ScreenshotStrip tradeId={t.id} attachments={t.attachments} />
             <SectionTitle>What has happened</SectionTitle>
             <Card>

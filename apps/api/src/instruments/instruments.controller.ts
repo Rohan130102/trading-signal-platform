@@ -1,8 +1,10 @@
 import { Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
 import {
+  type FinancialConfig,
   type InstrumentInput,
   instrumentSchema,
   type InstrumentSpec,
+  validateFinancialConfig,
   validateInstrumentSpec,
 } from '@signaldesk/domain';
 import {
@@ -18,7 +20,7 @@ import {
 } from '../common/http.js';
 import { isUniqueViolation, Prisma, PrismaService } from '../db/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
-import { instrumentToSpec } from '../trades/mappers.js';
+import { instrumentFinancials, instrumentToSpec } from '../trades/mappers.js';
 
 function assertValid(input: InstrumentInput): void {
   const spec: InstrumentSpec = {
@@ -29,6 +31,41 @@ function assertValid(input: InstrumentInput): void {
   };
   const issues = validateInstrumentSpec(spec);
   if (issues.length > 0) throw new AppError(422, 'VALIDATION', issues[0]?.message ?? 'Invalid instrument', { issues });
+}
+
+const FINANCIAL_FIELDS = [
+  'roiModel',
+  'leverage',
+  'brokerageModel',
+  'brokerageRoundTripPct',
+  'brokerageEntryPct',
+  'brokerageExitPct',
+  'brokerageFixed',
+  'lotSize',
+  'referenceMargin',
+] as const satisfies readonly (keyof FinancialConfig)[];
+
+/**
+ * The financial settings after this request: what was sent, and the stored value for anything not sent (admin apps
+ * from before these settings existed send none, and must not clear them). Checked on the server whatever the app did.
+ */
+function financialsAfter(input: InstrumentInput, before: FinancialConfig | null): FinancialConfig {
+  const config = {} as Record<keyof FinancialConfig, string | null>;
+  for (const field of FINANCIAL_FIELDS) {
+    const sent = input[field];
+    config[field] = sent === undefined ? (before?.[field] ?? null) : sent === null || sent === '' ? null : sent;
+  }
+  const result = config as unknown as FinancialConfig;
+  const issues = validateFinancialConfig(result, input.assetClass);
+  if (issues.length > 0) {
+    throw new AppError(422, 'VALIDATION', issues[0]?.message ?? 'Invalid financial settings', { issues });
+  }
+  return result;
+}
+
+function sameFinancials(a: FinancialConfig, b: FinancialConfig): boolean {
+  const norm = (v: string | null) => (v === null ? null : Number.isNaN(Number(v)) ? v : String(Number(v)));
+  return FINANCIAL_FIELDS.every((f) => norm(a[f] as string | null) === norm(b[f] as string | null));
 }
 
 const PUBLISHED_TRADES = { _count: { select: { trades: { where: { status: { not: 'DRAFT' as const } } } } } };
@@ -42,6 +79,8 @@ function present(row: Prisma.InstrumentGetPayload<object> & { _count?: { trades:
     archivedAt: row.archivedAt?.toISOString() ?? null,
     tradeCount: row._count?.trades ?? 0,
     ...instrumentToSpec(row),
+    ...instrumentFinancials(row),
+    financialConfigVersion: row.financialConfigVersion,
   };
 }
 
@@ -92,14 +131,19 @@ export class InstrumentsController {
     @ZBody(instrumentSchema) body: InstrumentInput,
   ) {
     assertValid(body);
+    const financials = financialsAfter(body, null);
+    const configured = Object.values(financials).some((v) => v !== null);
     try {
-      const row = await this.prisma.instrument.create({ data: body, include: PUBLISHED_TRADES });
+      const row = await this.prisma.instrument.create({
+        data: { ...body, ...financials, financialConfigVersion: configured ? 1 : 0 },
+        include: PUBLISHED_TRADES,
+      });
       await this.audit.record({
         actorId: auth.user.id,
         action: 'INSTRUMENT_CREATED',
         targetType: 'instrument',
         targetId: row.id,
-        metadata: { symbol: row.symbol },
+        metadata: { symbol: row.symbol, ...(configured ? { financials } : {}) } as unknown as Prisma.InputJsonValue,
         requestId,
       });
       return present(row);
@@ -125,8 +169,16 @@ export class InstrumentsController {
     if (before.archivedAt && body.active) {
       throw new AppError(409, 'INSTRUMENT_ARCHIVED', 'Restore this instrument before switching it on.');
     }
+    const previous = instrumentFinancials(before) as FinancialConfig;
+    const financials = financialsAfter(body, previous);
+    const changed = !sameFinancials(previous, financials);
     try {
-      const row = await this.prisma.instrument.update({ where: { id }, data: body, include: PUBLISHED_TRADES });
+      const row = await this.prisma.instrument.update({
+        where: { id },
+        // Trades already published keep the copy they were published with; only new trades use the new settings.
+        data: { ...body, ...financials, ...(changed ? { financialConfigVersion: { increment: 1 } } : {}) },
+        include: PUBLISHED_TRADES,
+      });
       await this.audit.record({
         actorId: auth.user.id,
         action: 'INSTRUMENT_UPDATED',
@@ -135,6 +187,21 @@ export class InstrumentsController {
         metadata: { before: present(before), after: present(row) },
         requestId,
       });
+      if (changed) {
+        await this.audit.record({
+          actorId: auth.user.id,
+          action: 'INSTRUMENT_FINANCIALS_UPDATED',
+          targetType: 'instrument',
+          targetId: id,
+          metadata: {
+            symbol: row.symbol,
+            before: previous,
+            after: financials,
+            version: row.financialConfigVersion,
+          } as unknown as Prisma.InputJsonValue,
+          requestId,
+        });
+      }
       return present(row);
     } catch (error) {
       if (isUniqueViolation(error))

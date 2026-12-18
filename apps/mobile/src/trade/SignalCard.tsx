@@ -8,6 +8,7 @@ import {
   STATUS_LABELS,
   type TargetState,
   TRADE_TYPE_LABELS,
+  tradeName,
 } from '@signaldesk/domain';
 import { useRouter } from 'expo-router';
 import { memo, useState } from 'react';
@@ -40,7 +41,7 @@ function summary(card: Card): string {
   const fmt = (v: string) => formatPrice({ pricePrecision: card.pricePrecision }, v);
   const entry = card.entryType === 'RANGE' ? `${fmt(card.entryLow)} to ${fmt(card.entryHigh)}` : fmt(card.entryLow);
   const parts = [
-    `${card.tradeType ? `${TRADE_TYPE_LABELS[card.tradeType]}, ` : ''}${card.direction === 'BUY' ? 'Buy' : 'Sell'} ${card.symbol}`,
+    `${card.tradeType ? `${TRADE_TYPE_LABELS[card.tradeType]}, ` : ''}${card.direction === 'BUY' ? 'Buy' : 'Sell'} ${tradeName(card)}`,
     card.stopLoss === null ? 'Upcoming trade, awaiting activation' : STATUS_LABELS[card.status],
     card.stopLoss === null ? `Entry zone ${entry}` : `Entry ${entry}, stop-loss ${fmt(card.stopLoss)}`,
     ...card.targets.map((t) => `Target ${t.index} ${fmt(t.price)}${t.status === 'HIT' ? ', reached' : ''}`),
@@ -206,7 +207,7 @@ export const SignalCard = memo(function SignalCard({
       <View style={styles.head}>
         <DirectionBadge direction={card.direction} />
         <T v="strong" style={styles.symbol} numberOfLines={1}>
-          {card.symbol}
+          {tradeName(card)}
         </T>
         {card.stopLoss === null && card.status === 'PUBLISHED' ? (
           // Short, so the instrument keeps its room; the full status is in the card's spoken summary.
@@ -229,7 +230,7 @@ export const SignalCard = memo(function SignalCard({
         <Pressable
           testID={`signal-menu-${card.ref}`}
           accessibilityRole="button"
-          accessibilityLabel={`More actions for ${card.symbol}`}
+          accessibilityLabel={`More actions for ${tradeName(card)}`}
           onPress={() => onMenu(card)}
           hitSlop={4}
           style={({ pressed }) => [styles.menu, { opacity: pressed ? 0.5 : 1 }]}

@@ -99,7 +99,15 @@ describe('publishing', () => {
     const trade = await publish({ instrumentId: id, entry: 1000, targets: ['1150'], stopLoss: '820' });
     expect(trade.pointSize).toBe('10');
 
-    const { id: _i, active: _a, sortOrder: _s, archivedAt: _ar, tradeCount: _tc, ...spec } = created.body;
+    const {
+      id: _i,
+      active: _a,
+      sortOrder: _s,
+      archivedAt: _ar,
+      tradeCount: _tc,
+      financialConfigVersion: _fv,
+      ...spec
+    } = created.body;
     const edited = await admin().req('PUT', `/admin/instruments/${id}`, { ...spec, pointSize: '5' });
     expect(edited.status).toBe(200);
     const after = await admin().get(`/admin/trades/${trade.id}`);
@@ -839,8 +847,12 @@ describe('performance report', () => {
     expect(sum('losses')).toBe(results.losses);
     expect(sum('measured')).toBe(results.measured);
     expect(JSON.stringify(report)).not.toMatch(/byBasis|HYPOTHETICAL_OUTCOME|ADMIN_DECLARED/);
+    // A report for one instrument holds that instrument's trades and nothing else.
     const filtered = (await admin().get('/admin/performance?symbol=BTC/USD')).body;
-    expect(filtered.counts.total).toBe(0);
+    const btc = report.instruments.find((i: { symbol: string }) => i.symbol === 'BTC/USD');
+    expect(filtered.instruments.map((i: { symbol: string }) => i.symbol)).toEqual(btc ? ['BTC/USD'] : []);
+    expect(filtered.results.measured).toBe(btc?.measured ?? 0);
+    expect(filtered.results.wins).toBe(btc?.wins ?? 0);
   });
 
   it('a closed trade is in the results the moment it closes, with no other step', async () => {

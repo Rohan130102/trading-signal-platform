@@ -159,6 +159,7 @@ describe('an outcome', () => {
     weightedPoints: '150',
     outcome: 'WIN',
     reason: 'TARGET_ACHIEVED',
+    returns: null,
   };
 
   it('shows how the trade finished, with no internal labels', async () => {

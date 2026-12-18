@@ -7,6 +7,7 @@ import {
   type HistoryRow,
   signedPoints,
   STATUS_LABELS,
+  tradeName,
 } from '@signaldesk/domain';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
@@ -16,7 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { FilterBar, useInstruments, useSavedFilter } from '@/filters';
 import { api, queryString } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
-import { DirectionBadge, PositionalBadge, StatusBadge, TradeTypeBadge } from '@/trade';
+import { DirectionBadge, NetRoi, PositionalBadge, StatusBadge, TradeTypeBadge } from '@/trade';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
 import {
@@ -223,7 +224,7 @@ export default function History() {
           <Pressable
             testID={`history-${item.ref}`}
             accessibilityRole="button"
-            accessibilityLabel={`${item.direction} ${item.symbol}, ${STATUS_LABELS[item.status]}, reference ${item.ref}${item.hidden ? ', hidden by you' : ''}${item.archived ? ', archived' : ''}`}
+            accessibilityLabel={`${item.direction} ${tradeName(item)}, ${STATUS_LABELS[item.status]}, reference ${item.ref}${item.hidden ? ', hidden by you' : ''}${item.archived ? ', archived' : ''}`}
             onPress={() => router.push(`/trades/${item.id}`)}
             onLongPress={() => item.hidden && setMenuFor(item)}
             style={({ pressed }) => [
@@ -234,7 +235,7 @@ export default function History() {
           >
             <View style={styles.identity}>
               <DirectionBadge direction={item.direction} />
-              <T v="strong">{item.symbol}</T>
+              <T v="strong">{tradeName(item)}</T>
               <TradeTypeBadge type={item.tradeType} />
               <PositionalBadge category={item.category} />
               <StatusBadge status={item.status} />
@@ -276,6 +277,7 @@ export default function History() {
                   {signedPoints(item.outcome.weightedPoints)}
                 </T>
               )}
+              <NetRoi returns={item.outcome?.returns} />
             </View>
           </Pressable>
         )}

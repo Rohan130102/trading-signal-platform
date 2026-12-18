@@ -71,7 +71,8 @@ export function Segmented<V extends string>({
   label,
 }: {
   options: readonly { value: V; label: string; testID?: string }[];
-  value: V;
+  /** Null: nothing chosen yet. */
+  value: V | null;
   onChange: (value: V) => void;
   label?: string;
 }) {

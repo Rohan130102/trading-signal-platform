@@ -16,6 +16,8 @@ import {
   type TemplateTone,
   type TradeStatus,
   type TradeSummary,
+  formatRoi,
+  tradeName,
 } from '@signaldesk/domain';
 import { useRouter } from 'expo-router';
 import { type ReactNode, useEffect, useRef, useSyncExternalStore } from 'react';
@@ -25,8 +27,10 @@ import type { Palette } from '@/theme/tokens';
 import { radius, space } from '@/theme/tokens';
 import { Badge, T, type TextVariant, type Tone } from '@/ui';
 import { InstructionNote, PositionalBadge, TradeTypeBadge, TrialBadge } from './extras';
+import { OptionLine, ReturnsDetails, ReturnsGapNote, roiTone } from './returns';
 
 export { InstructionNote, PositionalBadge, StopPanel, TradeDisclaimer, TradeTypeBadge, TrialBadge } from './extras';
+export { NetRoi, OptionLine, ReturnsDetails, ReturnsGapNote, roiTone } from './returns';
 
 export function DirectionBadge({ direction, large }: { direction: Direction; large?: boolean }) {
   const c = useColors();
@@ -269,6 +273,24 @@ export function ChangeLine({ event }: { event: FeedEvent }) {
             {signedPoints(p.movementPoints)}
           </T>
         )}
+        {event.type === 'TRADE_CLOSED' && p.tradeResultPoints && (
+          <T v="small" num testID="closed-result" style={{ width: '100%' }}>
+            <T v="small" c="muted">
+              {'Trade result '}
+            </T>
+            <T v="small" num style={{ fontWeight: '600' }}>
+              {signedPoints(p.tradeResultPoints)}
+            </T>
+            {p.tradeNetRoiPct && (
+              <T v="small" num c={roiTone(p.tradeNetRoiPct) ?? 'text'} style={{ fontWeight: '700' }}>
+                {`  ${formatRoi(p.tradeNetRoiPct)}`}
+                <T v="caption" c="muted">
+                  {' net ROI'}
+                </T>
+              </T>
+            )}
+          </T>
+        )}
       </View>
     );
   }
@@ -387,7 +409,7 @@ export function FeedCard({ event, fresh, adminLink }: { event: FeedEvent; fresh?
         <View style={styles.identity}>
           {direction && <DirectionBadge direction={direction} large={isNew} />}
           <T v={isNew ? 'heading' : 'strong'} style={isNew ? { fontWeight: '700' } : undefined}>
-            {p.symbol}
+            {p.symbol ? tradeName({ symbol: p.symbol, option: p.option }) : null}
           </T>
           {isNew && <TradeTypeBadge type={p.tradeType} />}
           {isNew && <PositionalBadge category={p.tradeCategory} />}
@@ -457,7 +479,7 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
     <Pressable
       testID={`trade-${trade.ref}`}
       accessibilityRole="button"
-      accessibilityLabel={`${trade.direction} ${trade.symbol}, ${STATUS_LABELS[trade.status]}, reference ${trade.ref}`}
+      accessibilityLabel={`${trade.direction} ${tradeName(trade)}, ${STATUS_LABELS[trade.status]}, reference ${trade.ref}`}
       onPress={() => router.push(href)}
       style={({ pressed }) => [
         styles.card,
@@ -469,7 +491,7 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
       <View style={styles.identity}>
         <DirectionBadge direction={trade.direction} large />
         <T v="heading" style={{ fontWeight: '700' }}>
-          {trade.symbol}
+          {tradeName(trade)}
         </T>
         <TradeTypeBadge type={trade.tradeType} />
         <PositionalBadge category={trade.category} />
@@ -485,6 +507,7 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
           {trade.ref}
         </T>
       </View>
+      <OptionLine direction={trade.direction} option={trade.option} />
       <Levels
         precision={trade.pricePrecision}
         entryLow={trade.entryLow}
@@ -567,8 +590,17 @@ export function Timeline({
 }
 
 /** What a subscriber is told about an outcome. Explicitly not a statement of their own result. */
-export function OutcomeSummary({ outcome, precision }: { outcome: PublicOutcome; precision: number }) {
+export function OutcomeSummary({
+  outcome,
+  precision,
+  currency = 'USD',
+}: {
+  outcome: PublicOutcome;
+  precision: number;
+  currency?: string;
+}) {
   const c = useColors();
+  const returns = outcome.returns;
   const label = { WIN: 'Win', LOSS: 'Loss', BREAKEVEN: 'Breakeven', UNRESOLVED: null }[outcome.outcome];
   const tone = ({ WIN: 'success', LOSS: 'stop', BREAKEVEN: 'neutral', UNRESOLVED: 'neutral' } as const)[
     outcome.outcome
@@ -591,8 +623,20 @@ export function OutcomeSummary({ outcome, precision }: { outcome: PublicOutcome;
           />
         )}
         {outcome.weightedPoints && <PriceCell label="Result" value={signedPoints(outcome.weightedPoints)} />}
+        {returns?.netRoiPct && (
+          <PriceCell
+            label="Net ROI"
+            value={formatRoi(returns.netRoiPct)}
+            tone={roiTone(returns.netRoiPct)}
+            testID="outcome-net-roi"
+          />
+        )}
         {outcome.closedFraction !== '1' && <PriceCell label="Closed so far" value={percent(outcome.closedFraction)} />}
       </View>
+      <ReturnsGapNote returns={returns} />
+      {returns && returns.gap !== 'NOT_FINISHED' && returns.gap !== 'NO_RESULT' && (
+        <ReturnsDetails returns={returns} precision={precision} currency={currency} />
+      )}
     </View>
   );
 }

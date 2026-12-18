@@ -21,6 +21,8 @@ export interface InstrumentSpec {
   /** Monetary value of a one-unit price move per unit of quantity. Null means monetary P&L is unavailable. */
   contractMultiplier: DecimalString | null;
   unitLabel: string;
+  /** Where it trades. Absent on trades published before it was recorded. */
+  exchange?: string | null;
 }
 
 export interface Issue {

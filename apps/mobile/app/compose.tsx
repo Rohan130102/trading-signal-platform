@@ -33,6 +33,11 @@ import {
   type TargetSource,
   type TradeCategory,
   withDefaultTargets,
+  formatExpiry,
+  isOptionType,
+  OPTION_RIGHT_LABELS,
+  type OptionRight,
+  optionStrategyLabel,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -105,9 +110,14 @@ interface FormState {
   sources: TargetSource[];
   /** Publishing a tested trial for real: the new live trade records where it came from. */
   basedOn: { id: string; ref: string } | null;
+  /** Options instruments only: the contract. Buying or selling is the direction, chosen separately. */
+  option: { expiry: string; strike: string; right: OptionRight | null };
 }
 
+const NO_OPTION: FormState['option'] = { expiry: '', strike: '', right: null };
+
 const EMPTY: FormState = {
+  option: NO_OPTION,
   instrumentId: '',
   direction: null,
   tradeType: 'INTRADAY',
@@ -187,7 +197,12 @@ function Compose() {
   );
   const spec = active.find((i) => i.id === form.instrumentId);
   const computed = useMemo(() => composeSignal(form, spec), [form, spec]);
-  const issue = computed.issues[0];
+  // An option field not filled in yet is not an error (the contract's hint says what is missing), so it never
+  // hides a real problem such as an entry that is not a number.
+  const issue = computed.issues.find((i) => !(i.field.startsWith('option.') && i.code === 'REQUIRED'));
+  const optionMissing = computed.issues.some((i) => i.field.startsWith('option.') && i.code === 'REQUIRED');
+  const optionError = (field: string) =>
+    computed.issues.find((i) => i.field === field && i.code !== 'REQUIRED')?.message;
 
   const set = useCallback(
     <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value })),
@@ -316,6 +331,9 @@ function Compose() {
       priority: d.priority ?? 'NORMAL',
       templateId: d.templateId ?? '',
       commentary: d.commentary ?? '',
+      option: d.option
+        ? { expiry: d.option.expiry ?? '', strike: d.option.strike ?? '', right: d.option.right ?? null }
+        : NO_OPTION,
       category: d.category ?? 'REGULAR',
       publishMode: d.publishMode ?? 'LIVE',
       offsets:
@@ -365,6 +383,7 @@ function Compose() {
       category: t.category,
       commentary: t.commentary ?? '',
       basedOn: { id: t.id, ref: t.ref },
+      option: t.option ? { expiry: t.option.expiry, strike: t.option.strike, right: t.option.right } : NO_OPTION,
     });
     if (t.commentary) setAdvanced(true);
   }, [active, instruments.data, source.data]);
@@ -387,6 +406,7 @@ function Compose() {
       basedOnTrialId: form.basedOn?.id,
       templateId: computed.upcoming ? null : form.templateId || null,
       commentary: form.commentary.trim() || undefined,
+      option: computed.option,
     }),
     [computed, form],
   );
@@ -442,6 +462,9 @@ function Compose() {
         entryHigh: form.entryHigh.trim() || null,
         targets: form.custom ? form.targets.map((t) => t.trim()).filter(Boolean) : [],
         stopLoss: form.custom ? form.stopLoss.trim() || null : null,
+        option: isOptionType(spec?.assetClass)
+          ? { expiry: form.option.expiry || null, strike: form.option.strike.trim() || null, right: form.option.right }
+          : null,
         priority: form.priority,
         category: form.category,
         publishMode: form.basedOn ? 'LIVE' : form.publishMode,
@@ -577,6 +600,61 @@ function Compose() {
             <DirectionButton direction="BUY" on={form.direction === 'BUY'} onPress={() => set('direction', 'BUY')} />
             <DirectionButton direction="SELL" on={form.direction === 'SELL'} onPress={() => set('direction', 'SELL')} />
           </View>
+          {isOptionType(spec?.assetClass) && (
+            <View style={{ gap: space.sm }} testID="option-contract">
+              <T v="label" c="muted">
+                Option contract
+                {form.direction && form.option.right
+                  ? ` · ${optionStrategyLabel(form.direction, form.option.right)}`
+                  : ''}
+              </T>
+              <View style={styles.pair}>
+                <View style={styles.half}>
+                  <Field
+                    testID="option-expiry"
+                    label="Expiry"
+                    placeholder="YYYY-MM-DD"
+                    keyboardType="numbers-and-punctuation"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    maxLength={10}
+                    value={form.option.expiry}
+                    onChangeText={(value) => set('option', { ...form.option, expiry: value.trim() })}
+                    hint={/^\d{4}-\d{2}-\d{2}$/.test(form.option.expiry) ? formatExpiry(form.option.expiry) : undefined}
+                    error={optionError('option.expiry')}
+                  />
+                </View>
+                <View style={styles.half}>
+                  <PriceField
+                    testID="option-strike"
+                    label="Strike"
+                    placeholder="24500"
+                    value={form.option.strike}
+                    onChange={(value) => set('option', { ...form.option, strike: value })}
+                    error={optionError('option.strike')}
+                  />
+                </View>
+              </View>
+              <Segmented<OptionRight>
+                label="Call or put"
+                options={(['CE', 'PE'] as const).map((r) => ({
+                  value: r,
+                  label: `${r} · ${OPTION_RIGHT_LABELS[r]}`,
+                  testID: `option-${r}`,
+                }))}
+                value={form.option.right}
+                onChange={(value) => set('option', { ...form.option, right: value })}
+              />
+              {optionMissing && (
+                <T v="small" c="muted" testID="option-missing">
+                  To continue, choose the expiry, the strike, and CE or PE.
+                </T>
+              )}
+              <T v="small" c="subtle">
+                Prices below are premiums. Buy or sell is the side taken on this contract.
+              </T>
+            </View>
+          )}
           <View style={{ gap: space.xs }}>
             <Segmented
               label="Trade type"
@@ -733,11 +811,14 @@ function Compose() {
                     </T>
                   </>
                 )}
-                {issue && issue.field !== 'entryLow' && issue.field !== 'entryHigh' && (
-                  <T v="small" c="stop" testID="compose-issue">
-                    {issue.message}
-                  </T>
-                )}
+                {issue &&
+                  issue.field !== 'entryLow' &&
+                  issue.field !== 'entryHigh' &&
+                  !issue.field.startsWith('option.') && (
+                    <T v="small" c="stop" testID="compose-issue">
+                      {issue.message}
+                    </T>
+                  )}
                 <ToggleRow
                   testID="compose-custom"
                   label={ACTIONS.editLevelsManually}

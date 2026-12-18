@@ -6,13 +6,16 @@ import {
   type InstrumentRow,
   percent,
   type PerformanceReport,
+  formatRoi,
+  RETURNS_DISCLAIMER,
   signedPoints,
+  tradeName,
 } from '@signaldesk/domain';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { DirectionBadge, StatusBadge } from '@/trade';
+import { DirectionBadge, NetRoi, StatusBadge } from '@/trade';
 import { api, queryString } from '@/lib/api';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
@@ -28,7 +31,7 @@ function FinishedRow({ trade }: { trade: FinishedTrade }) {
     <Pressable
       testID={`finished-${trade.ref}`}
       accessibilityRole="button"
-      accessibilityLabel={`${trade.direction} ${trade.symbol}, ${trade.points === null ? 'no result' : `result ${signedPoints(trade.points)}`}`}
+      accessibilityLabel={`${trade.direction} ${tradeName(trade)}, ${trade.points === null ? 'no result' : `result ${signedPoints(trade.points)}`}`}
       onPress={() => router.push(`/admin/trades/${trade.id}`)}
       style={({ pressed }) => [
         styles.row,
@@ -38,7 +41,7 @@ function FinishedRow({ trade }: { trade: FinishedTrade }) {
     >
       <View style={styles.line}>
         <DirectionBadge direction={trade.direction} />
-        <T v="strong">{trade.symbol}</T>
+        <T v="strong">{tradeName(trade)}</T>
         <StatusBadge status={trade.status} />
         <View style={{ flexGrow: 1 }} />
         <T v="strong" c={tone} num>
@@ -51,6 +54,7 @@ function FinishedRow({ trade }: { trade: FinishedTrade }) {
           {trade.exit ? ` → ${formatPrice(trade, trade.exit)}` : ''}
         </T>
         <View style={{ flexGrow: 1 }} />
+        <NetRoi returns={trade.returns} v="caption" />
         <T v="caption" c="subtle" num>
           {trade.finishedAt ? formatDateTime(trade.finishedAt) : trade.ref}
         </T>
@@ -111,6 +115,55 @@ export default function Performance() {
                   value={single.averagePoints === null ? '–' : signedPoints(single.averagePoints)}
                 />
                 <Stat label="Running total" value={signedPoints(single.netPoints)} hint={single.symbol} />
+              </>
+            )}
+          </Card>
+          <SectionTitle>Net return per trade, after charges</SectionTitle>
+          <Card style={{ gap: space.md }} testID="performance-returns">
+            {r.returns.withNetReturn === 0 ? (
+              <T v="small" c="muted">
+                No trade here has a net return yet. Returns appear once an instrument&apos;s leverage and brokerage are
+                set, and are never guessed.
+              </T>
+            ) : (
+              <>
+                <View style={grid}>
+                  <Stat
+                    label="Average net ROI"
+                    value={r.returns.averageNetRoiPct ? formatRoi(r.returns.averageNetRoiPct) : '–'}
+                    hint={`${r.returns.withNetReturn} trades`}
+                  />
+                  <Stat
+                    label="Profitable after charges"
+                    value={`${r.returns.profitable} of ${r.returns.withNetReturn}`}
+                  />
+                  <Stat
+                    label="Average profit"
+                    value={r.returns.averageProfitPct ? formatRoi(r.returns.averageProfitPct) : '–'}
+                  />
+                  <Stat
+                    label="Average loss"
+                    value={r.returns.averageLossPct ? formatRoi(r.returns.averageLossPct) : '–'}
+                  />
+                  <Stat
+                    label="Best"
+                    value={r.returns.best ? formatRoi(r.returns.best.netRoiPct) : '–'}
+                    hint={r.returns.best?.ref ?? undefined}
+                  />
+                  <Stat
+                    label="Worst"
+                    value={r.returns.worst ? formatRoi(r.returns.worst.netRoiPct) : '–'}
+                    hint={r.returns.worst?.ref ?? undefined}
+                  />
+                  <Stat
+                    label="Coverage"
+                    value={`${r.returns.withNetReturn} of ${r.counts.closed}`}
+                    hint="closed trades"
+                  />
+                </View>
+                <T v="caption" c="subtle">
+                  {`Averages of single-trade returns, never added up. ${RETURNS_DISCLAIMER}`}
+                </T>
               </>
             )}
           </Card>

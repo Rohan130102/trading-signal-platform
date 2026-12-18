@@ -19,6 +19,7 @@ import {
   type TemplateContext,
   type TemplateKind,
   type TradeCommand,
+  type TradeState,
   type TargetState,
   type TradeCategory,
   type PublishMode,
@@ -27,6 +28,18 @@ import {
   entryMoneyLabel,
   moneyLabel,
   withAlertPrefix,
+  aggregateClosures,
+  canonicalContract,
+  closedResultLine,
+  computeTradeReturns,
+  type DecimalString,
+  type FinancialTerms,
+  type TradeReturns,
+  isOptionType,
+  type OptionContract,
+  optionInstrumentLabel,
+  optionSignalAlert,
+  validateOptionContract,
 } from '@signaldesk/domain';
 import type { z } from 'zod';
 import { AppError, notFound } from '../common/http.js';
@@ -36,7 +49,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { TemplatesService } from '../templates/templates.service.js';
 import { EventStore } from './event-store.js';
-import { instrumentToSpec, toTradeState } from './mappers.js';
+import { financialTermsAt, instrumentToSpec, toClosureRecord, toTradeState } from './mappers.js';
 
 type PublishInput = z.infer<typeof publishSignalSchema>;
 
@@ -72,16 +85,44 @@ export class TradesService {
     private readonly settings: SettingsService,
   ) {}
 
-  private async loadInstrumentSpec(instrumentId: string): Promise<InstrumentSpec> {
+  private async loadInstrument(instrumentId: string) {
     const instrument = await this.prisma.instrument.findUnique({ where: { id: instrumentId } });
     if (!instrument) throw new AppError(422, 'INSTRUMENT_NOT_FOUND', 'That instrument no longer exists.');
     if (!instrument.active) throw new AppError(422, 'INSTRUMENT_INACTIVE', `${instrument.symbol} is switched off.`);
-    return instrumentToSpec(instrument);
+    return instrument;
+  }
+
+  /** An options instrument needs a contract (expiry, strike, CE or PE); any other instrument must not have one. */
+  private async checkOptionContract(
+    spec: InstrumentSpec,
+    option: OptionContract | null | undefined,
+  ): Promise<OptionContract | null> {
+    if (!isOptionType(spec.assetClass)) {
+      if (option) {
+        throw new AppError(422, 'VALIDATION', `${spec.symbol} is not an options instrument, so it takes no contract.`, {
+          issues: [{ field: 'option', code: 'NOT_APPLICABLE', message: 'Only options instruments take a contract.' }],
+        });
+      }
+      return null;
+    }
+    if (!option) {
+      throw new AppError(422, 'VALIDATION', 'Choose the expiry, the strike, and CE or PE.', {
+        issues: [{ field: 'option', code: 'REQUIRED', message: 'Choose the expiry, the strike, and CE or PE.' }],
+      });
+    }
+    const issues = validateOptionContract(option, {
+      pricePrecision: spec.pricePrecision,
+      timezone: await this.settings.timezone(),
+    });
+    if (issues.length > 0) throw new AppError(422, 'VALIDATION', issues[0]?.message ?? 'Invalid contract', { issues });
+    return canonicalContract(option);
   }
 
   /** Server-side recalculation of everything the composer shows, used for its authoritative preview. */
   async validateSignal(fields: SignalFields) {
-    const spec = await this.loadInstrumentSpec(fields.instrumentId);
+    const instrument = await this.loadInstrument(fields.instrumentId);
+    const spec = instrumentToSpec(instrument);
+    const option = await this.checkOptionContract(spec, fields.option);
     const { entry, targets, stopLoss } = normalizeFields(fields);
     // An upcoming range trade has only its entry zone; its levels are checked when it is activated.
     const issues =
@@ -91,14 +132,26 @@ export class TradesService {
           )
         : validateSignalLevels({ spec, direction: fields.direction, entry, targets, stopLoss });
     if (issues.length > 0) throw new AppError(422, 'VALIDATION', issues[0]?.message ?? 'Invalid signal', { issues });
-    return { spec, entry, targets, stopLoss };
+    return { spec, entry, targets, stopLoss, instrument, option };
   }
 
-  private async findLikelyDuplicate(fields: SignalFields, entry: { low: string; high: string }) {
+  private async findLikelyDuplicate(
+    fields: SignalFields,
+    entry: { low: string; high: string },
+    option: OptionContract | null,
+  ) {
     return this.prisma.trade.findFirst({
       where: {
         instrumentId: fields.instrumentId,
         direction: fields.direction,
+        // Two strikes or expiries of one underlying are different contracts, never duplicates.
+        ...(option
+          ? {
+              optionExpiry: new Date(`${option.expiry}T00:00:00.000Z`),
+              optionStrike: option.strike,
+              optionRight: option.right,
+            }
+          : {}),
         entryLow: entry.low,
         entryHigh: entry.high,
         status: { in: ['PUBLISHED', 'ACTIVE', 'PARTIALLY_CLOSED'] },
@@ -126,9 +179,9 @@ export class TradesService {
     const replay = await this.replayedTradeId(input.idempotencyKey);
     if (replay) return { tradeId: replay, replayed: true };
 
-    const { spec, entry, targets, stopLoss } = await this.validateSignal(input);
+    const { spec, entry, targets, stopLoss, instrument, option } = await this.validateSignal(input);
     if (!input.confirmDuplicate) {
-      const duplicate = await this.findLikelyDuplicate(input, entry);
+      const duplicate = await this.findLikelyDuplicate(input, entry, option);
       if (duplicate) {
         // It may be our own twin: a parallel copy of this very request that committed first.
         const twin = await this.replayedTradeId(input.idempotencyKey);
@@ -216,6 +269,11 @@ export class TradesService {
           draft: Prisma.DbNull,
           entryExpiresAt,
           publishedAt: now,
+          optionExpiry: option ? new Date(`${option.expiry}T00:00:00.000Z`) : null,
+          optionStrike: option?.strike ?? null,
+          optionRight: option?.right ?? null,
+          // Copied now and never changed (database trigger), so editing the instrument later leaves this trade alone.
+          financialTerms: financialTermsOrNull(financialTermsAt(instrument, now)),
         };
         let id: string;
         if (input.draftId) {
@@ -250,7 +308,24 @@ export class TradesService {
           targets: targets.map((t) => moneyLabel(spec, t)).join(', '),
           comment: input.commentary || null,
         };
-        const rendered = this.templates.render(template, context);
+        // An options signal names its contract and expiry in the desk's options format.
+        const rendered =
+          option && !upcoming
+            ? optionSignalAlert({
+                prefix: '',
+                priority: input.priority,
+                direction: input.direction,
+                symbol: spec.symbol,
+                option,
+                entry: context.entry as string,
+                stop: context.stop ?? null,
+                targets: targets.map((t) => moneyLabel(spec, t)),
+                comment: input.commentary || null,
+              })
+            : this.templates.render(template, {
+                ...context,
+                ...(option ? { instrument: optionInstrumentLabel(spec.symbol, option) } : {}),
+              });
         await this.events.append(tx, {
           tradeId: id,
           tradeVersion: 1,
@@ -274,6 +349,7 @@ export class TradesService {
             priority: input.priority,
             tradeType: input.tradeType,
             ...tradeMarks(input),
+            ...(option ? { option } : {}),
             comment: input.commentary || null,
             after: {
               status: 'PUBLISHED',
@@ -436,6 +512,13 @@ export class TradesService {
 
         const state = toTradeState(row);
         const decision = decide(state, await this.withPlatformDefaults(command), new Date());
+        // The alert that closes a trade carries its result: points, and the net return when it can be calculated.
+        const result =
+          decision.next.status === 'CLOSED' && state.status !== 'CLOSED'
+            ? closingResult(row, decision.closures, state.direction)
+            : null;
+        const resultLine = result ? closedResultLine(result.points, result.returns) : null;
+        const lastBroadcast = decision.events.findLastIndex((e) => e.broadcast);
 
         let version = state.version;
         let firstEventId: string | null = null;
@@ -457,8 +540,20 @@ export class TradesService {
             title: event.broadcast
               ? withAlertPrefix(rendered.title, { ...row, tradeType: decision.next.tradeType })
               : rendered.title,
-            body: rendered.body,
-            payload: { ...event.payload, ...tradeMarks(row) },
+            body:
+              resultLine && i === lastBroadcast
+                ? [rendered.body, resultLine].filter(Boolean).join('\n')
+                : rendered.body,
+            payload: {
+              ...event.payload,
+              ...tradeMarks(row),
+              ...(result && i === lastBroadcast
+                ? {
+                    tradeResultPoints: result.points,
+                    tradeNetRoiPct: result.returns.netRoiPct,
+                  }
+                : {}),
+            },
             templateId: template?.id ?? null,
             actorId: actor.id,
             idempotencyKey: i === 0 ? command.idempotencyKey : `${command.idempotencyKey}:${i}`,
@@ -666,6 +761,56 @@ export class TradesService {
  * Events of a positional or a trial trade say so, so an alert or a card can be labelled without another lookup.
  * Regular live trades add nothing: their events read exactly as before.
  */
+/** Prisma writes a JSON column's "no value" as DbNull. */
+function financialTermsOrNull(terms: FinancialTerms | null) {
+  return terms ? (terms as unknown as Prisma.InputJsonValue) : Prisma.DbNull;
+}
+
+/**
+ * Points and net return of a trade that this command closes: its current closures (minus any this command
+ * supersedes) plus the new ones, with the terms the trade was published with.
+ */
+function closingResult(
+  row: Prisma.TradeGetPayload<{ include: { closures: true } }>,
+  fresh: NewClosure[],
+  direction: TradeState['direction'],
+): { points: DecimalString | null; returns: TradeReturns } | null {
+  const superseded = new Set(fresh.map((c) => c.supersedesClosureId).filter(Boolean));
+  const kept = row.closures.filter((c) => c.supersededByEventId === null && !superseded.has(c.id));
+  const all = [
+    ...kept.map((c) => ({ record: toClosureRecord(c), entryPrice: c.entryPriceUsed?.toFixed() ?? null })),
+    ...fresh.map((c) => ({
+      record: {
+        fraction: c.fraction,
+        exitPrice: c.exitPrice,
+        basis: c.basis,
+        priceMove: c.priceMove,
+        points: c.points,
+        grossPnl: c.grossPnl,
+        netPnl: c.netPnl,
+        fees: c.fees,
+      },
+      entryPrice: c.entryPriceUsed,
+    })),
+  ];
+  if (all.length === 0) return null;
+  const aggregate = aggregateClosures(
+    all.map((c) => c.record),
+    true,
+  );
+  const returns = computeTradeReturns({
+    terms: (row.financialTerms as unknown as FinancialTerms | null) ?? null,
+    direction,
+    fullyClosed: true,
+    closures: all.map((c) => ({
+      fraction: c.record.fraction,
+      exitPrice: c.record.exitPrice,
+      entryPrice: c.entryPrice,
+    })),
+  });
+  return { points: aggregate.weightedPoints, returns };
+}
+
 function tradeMarks(trade: { category: TradeCategory; publishMode: PublishMode }): Partial<EventPayload> {
   return {
     ...(trade.category === 'POSITIONAL' ? { tradeCategory: trade.category } : {}),

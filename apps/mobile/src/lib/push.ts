@@ -98,12 +98,48 @@ export async function enablePush(): Promise<PushStatus> {
   return 'on';
 }
 
+let syncing: Promise<void> | null = null;
+/** The phone's own push token (FCM or APNs) from the last token event, to tell a real change from an echo. */
+let lastDeviceToken: string | null = null;
+
 /**
  * Runs on every start and sign-in. Tokens can change, and a session that ended takes its device
  * registration with it, so without this a person would silently stop getting alerts. It respects both
- * the phone's permission and a choice to turn alerts off here. Repeating it is safe.
+ * the phone's permission and a choice to turn alerts off here. Repeating it is safe, and calls made while
+ * one is running share it, so a burst of calls sends one registration.
  */
-export async function syncPushToken(): Promise<void> {
+export function syncPushToken(): Promise<void> {
+  syncing ??= registerCurrentToken().finally(() => {
+    syncing = null;
+  });
+  return syncing;
+}
+
+/**
+ * Whether a push-token event should re-register this phone. On Android, asking for the token also announces
+ * it as a token event, so re-registering on every event fed itself: one phone sent hundreds of registrations
+ * a minute and used up its own allowance of requests, and trades then failed to open. Only a token that
+ * differs from the last one seen is a change; the first event of a run is one the app's own start-up
+ * registration caused whenever that registration is still running.
+ */
+export function isNewPushToken(token: unknown): boolean {
+  const value =
+    token && typeof token === 'object' && typeof (token as { data?: unknown }).data === 'string'
+      ? (token as { data: string }).data
+      : null;
+  if (!value || value === lastDeviceToken) return false;
+  const first = lastDeviceToken === null;
+  lastDeviceToken = value;
+  return !(first && syncing !== null);
+}
+
+/** Only for tests: forget the last token event. */
+export function resetPushTokenTracking(): void {
+  lastDeviceToken = null;
+  syncing = null;
+}
+
+async function registerCurrentToken(): Promise<void> {
   const N = notifications();
   const id = projectId();
   if (!N || !Device.isDevice || !id) return;
@@ -213,7 +249,9 @@ export function listenForNotifications(
     const arrival = readArrival(notification.request.content);
     if (arrival) onForeground(arrival);
   });
-  const rotated = N.addPushTokenListener(() => void syncPushToken().catch(() => undefined));
+  const rotated = N.addPushTokenListener((token) => {
+    if (isNewPushToken(token)) void syncPushToken().catch(() => undefined);
+  });
   return () => {
     tapped.remove();
     received.remove();
