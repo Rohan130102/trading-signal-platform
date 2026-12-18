@@ -128,19 +128,26 @@ Runbook, on the server:
    - exits that do not add up to 100%;
    - exits without a recorded entry;
    - points that disagree with the recorded prices.
-4. Apply: `npm run data:backfill-terms -w @signaldesk/api -- --apply --backup-taken`
-5. Run the dry run again: it should find nothing left to write.
+
+   Also check for prices that cannot be right for the instrument (for example a test trade typed with the wrong
+   prices). The checks above cannot catch these, and About Us counts hidden trades in its figures.
+
+4. Apply: `npm run data:backfill-terms -w @signaldesk/api -- --apply --backup-taken`. To leave trades out, add
+   `--skip T-0001,T-0002`. They keep their points and show no percentage, and the audit entry lists them. A reference
+   that matches no published trade stops the run before anything is written.
+5. Run the dry run again: it should find nothing left to write, apart from any skipped trades.
 6. To undo, run `apps/api/prisma/rollback/backfill-financial-terms.down.sql`. It clears only the backfilled
    settings and records an audit row.
 
-Tested on the integration database: dry run, apply, a second run that changes nothing, and the reference label.
+Tested on the integration database: dry run, apply, a second run that changes nothing, the reference label, and
+`--skip` (the named trade keeps no terms and is listed in the audit entry; an unknown reference writes nothing).
 
 ## 5. Tests
 
 | Suite                                                            | Result                                                            |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------- |
 | Shared package (`npm run test:unit`)                             | 337 pass in 16 files, including 37 return tests and 4 retry tests |
-| API integration (`npm run test:integration`, real PostgreSQL)    | 367 pass in 22 files, including 22 in `returns.test.ts`           |
+| API integration (`npm run test:integration`, real PostgreSQL)    | 368 pass in 22 files, including 23 in `returns.test.ts`           |
 | Phone (`npm test -w @signaldesk/mobile`)                         | 141 pass in 18 suites                                             |
 | Typecheck (API, web, phone, shared), lint, Prettier, secret scan | clean                                                             |
 

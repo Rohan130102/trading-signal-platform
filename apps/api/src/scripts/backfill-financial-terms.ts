@@ -19,11 +19,13 @@ import { PrismaClient } from '../generated/prisma/client.js';
  *   npm run data:backfill-terms                       dry run: changes nothing, prints what it would do
  *   npm run data:backfill-terms -- --report out.json   also writes the full reconciliation report
  *   npm run data:backfill-terms -- --apply --backup-taken
+ *   npm run data:backfill-terms -- --skip T-0056,T-0057   leaves the named trades without terms (dry run or apply)
  *
  * Safe to run again: it only touches trades that have no terms, and the database refuses to change terms once set.
  * Only real (not trial), regular or positional, published trades of the instruments below. Cancelled and expired
  * signals were never entered, so they get none. Nothing else on a trade changes, no event is written and no alert
- * is sent. One audit entry records the run. To undo it: prisma/rollback/backfill-financial-terms.down.sql.
+ * is sent. One audit entry records the run, including any trades skipped on request. To undo it:
+ * prisma/rollback/backfill-financial-terms.down.sql.
  */
 type Reference = { leverage: string; brokerageRoundTripPct: string };
 const REFERENCE: Record<string, Reference> = {
@@ -39,6 +41,17 @@ const apply = args.includes('--apply');
 const backupTaken = args.includes('--backup-taken');
 const reportIndex = args.indexOf('--report');
 const reportPath = reportIndex >= 0 ? args[reportIndex + 1] : undefined;
+// Trades the desk asked to leave out, by reference: they keep their points and show no percentage.
+const skipRefs = new Set<string>();
+for (let i = 0; i < args.length; i += 1) {
+  if (args[i] !== '--skip') continue;
+  const value = args[i + 1];
+  if (!value || value.startsWith('--')) {
+    console.error('--skip needs trade references, e.g. --skip T-0056,T-0057');
+    process.exit(1);
+  }
+  for (const ref of value.split(',')) if (ref.trim()) skipRefs.add(ref.trim().toUpperCase());
+}
 
 if (apply && !backupTaken) {
   console.error('Take a database backup first, then run again with --apply --backup-taken.');
@@ -81,6 +94,7 @@ async function main(): Promise<void> {
   const counts = {
     published: rows.length,
     alreadyHaveTerms: 0,
+    skippedOnRequest: 0,
     trialsSkipped: 0,
     cancelledOrExpiredSkipped: 0,
     otherInstrumentsSkipped: 0,
@@ -93,6 +107,7 @@ async function main(): Promise<void> {
   const discrepancies: Discrepancy[] = [];
   const planned: { id: string; ref: string | null; terms: FinancialTerms }[] = [];
   const reconciliation: Record<string, unknown>[] = [];
+  const skipped: string[] = [];
 
   for (const row of rows) {
     const spec = row.instrumentSpec as unknown as {
@@ -103,6 +118,11 @@ async function main(): Promise<void> {
     };
     if (row.financialTerms !== null) {
       counts.alreadyHaveTerms += 1;
+      continue;
+    }
+    if (row.ref && skipRefs.has(row.ref.toUpperCase())) {
+      counts.skippedOnRequest += 1;
+      skipped.push(row.ref);
       continue;
     }
     if (row.publishMode === 'TRIAL') {
@@ -183,8 +203,18 @@ async function main(): Promise<void> {
     });
   }
 
+  // A reference that matches no published trade is most likely a typo: nothing is done until it is fixed.
+  const known = new Set(rows.map((r) => (r.ref ?? '').toUpperCase()));
+  const unknown = [...skipRefs].filter((ref) => !known.has(ref));
+  if (unknown.length > 0) {
+    console.error(`--skip names no published trade: ${unknown.join(', ')}. Nothing was changed.`);
+    process.exitCode = 1;
+    return;
+  }
+
   console.log(apply ? 'APPLYING reference financial terms' : 'DRY RUN: nothing will change');
   console.table(counts);
+  if (skipped.length > 0) console.log(`Skipped on request, left without terms: ${skipped.join(', ')}`);
   if (skippedInstruments.size > 0) {
     console.log('Instruments without reference assumptions (their returns stay unavailable):');
     for (const [symbol, n] of skippedInstruments) console.log(`  ${symbol}: ${n} trade(s)`);
@@ -194,7 +224,11 @@ async function main(): Promise<void> {
   if (reportPath) {
     writeFileSync(
       reportPath,
-      JSON.stringify({ generatedAt: now.toISOString(), apply, counts, discrepancies, reconciliation }, null, 2),
+      JSON.stringify(
+        { generatedAt: now.toISOString(), apply, counts, skipped, discrepancies, reconciliation },
+        null,
+        2,
+      ),
     );
     console.log(`Reconciliation report written to ${reportPath}`);
   }
@@ -220,6 +254,7 @@ async function main(): Promise<void> {
           source: 'REFERENCE_BACKFILL',
           calculationVersion: ROI_CALCULATION_VERSION,
           discrepancies: discrepancies.length,
+          skippedOnRequest: skipped,
         },
       },
     });

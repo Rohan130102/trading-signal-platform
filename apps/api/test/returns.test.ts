@@ -482,4 +482,45 @@ describe('reference terms for trades published before this release', () => {
     );
     expect(audit).toBeGreaterThanOrEqual(1);
   }, 60_000);
+  it('leaves trades named with --skip without terms, records them, and refuses a reference that matches no trade', async () => {
+    const kept = await closedTrade('BTC/USD', 'BUY', '50000', '50200');
+    const left = await closedTrade('BTC/USD', 'SELL', '50000', '49800');
+    await withDb(async (c) => {
+      await c.query('BEGIN');
+      await c.query('ALTER TABLE trades DISABLE TRIGGER trades_financial_terms_fixed');
+      await c.query('UPDATE trades SET financial_terms = NULL WHERE id = ANY($1::uuid[])', [[kept.id, left.id]]);
+      await c.query('ALTER TABLE trades ENABLE TRIGGER trades_financial_terms_fixed');
+      await c.query('COMMIT');
+    });
+
+    // A mistyped reference changes nothing, even with --apply.
+    const typo = backfill(['--apply', '--backup-taken', '--skip', 'T-99999']);
+    expect(typo.status).toBe(1);
+    expect(typo.out).toContain('--skip names no published trade: T-99999');
+    expect((await admin().get(`/admin/trades/${kept.id}`)).body.returns.gap).toBe('NO_TERMS');
+    expect(backfill(['--skip']).status).toBe(1);
+
+    const applied = backfill(['--apply', '--backup-taken', '--skip', String(left.ref).toLowerCase()]);
+    expect(applied.status).toBe(0);
+    expect(applied.out).toContain(`Skipped on request, left without terms: ${left.ref}`);
+    expect((await admin().get(`/admin/trades/${kept.id}`)).body.returns).toMatchObject({
+      netRoiPct: '56.1',
+      source: 'REFERENCE_BACKFILL',
+    });
+    expect((await admin().get(`/admin/trades/${left.id}`)).body.returns).toMatchObject({
+      gap: 'NO_TERMS',
+      netRoiPct: null,
+    });
+    const audit = await withDb(
+      async (c) =>
+        (
+          await c.query(
+            "SELECT metadata FROM audit_logs WHERE action = 'FINANCIAL_TERMS_BACKFILLED' ORDER BY created_at DESC LIMIT 1",
+          )
+        ).rows[0].metadata,
+    );
+    expect(audit.skippedOnRequest).toEqual([left.ref]);
+    expect(audit.refs).toContain(kept.ref);
+    expect(audit.refs).not.toContain(left.ref);
+  }, 60_000);
 });
