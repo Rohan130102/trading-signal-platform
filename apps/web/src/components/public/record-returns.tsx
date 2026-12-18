@@ -3,8 +3,10 @@
 import {
   type AverageReturn,
   formatRoi,
+  type PeriodReturns,
   type PublicTradeRecord,
   RETURNS_DISCLAIMER,
+  type ReturnsPeriod,
   type ReturnsSummary,
   signedPoints,
   toDec,
@@ -12,13 +14,14 @@ import {
 } from '@signaldesk/domain';
 import { clsx } from 'clsx';
 import { type ReactNode, useId, useState } from 'react';
+import { Segmented } from '@/components/ui';
 import { longDate, monthLabel, monthLong, shortDate } from './dates';
 import { barPath, niceStep, Swatch, useWidth } from './record-charts';
 
 /*
- * Net returns on the public record. Every figure is a per-trade percentage or an average of them, never a sum or a
- * compounded total. Above zero uses --chart-win, below uses --chart-loss (the colour-blind-safe pair the other charts
- * use); text stays in the text colours.
+ * Net returns on the public record: per-trade percentages, averages of them, and totals that add them up as if the
+ * same margin went into every trade. Never compounded. Above zero uses --chart-win, below uses --chart-loss (the
+ * colour-blind-safe pair the other charts use); text stays in the text colours.
  */
 
 const num = (v: string) => Number(v);
@@ -48,7 +51,7 @@ export function ReturnsFigures({ summary, closed }: { summary: ReturnsSummary; c
     <section aria-labelledby="returns-title" className="rounded-xl border border-line bg-surface" data-testid="returns">
       <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pt-3.5">
         <h3 id="returns-title" className="text-sm font-semibold">
-          Net return per trade, after charges
+          Net return after charges
         </h3>
         <span className="text-xs text-subtle">Modelled from signal prices</span>
       </div>
@@ -60,6 +63,11 @@ export function ReturnsFigures({ summary, closed }: { summary: ReturnsSummary; c
       ) : (
         <>
           <dl className="grid grid-cols-2 sm:grid-cols-4" aria-label="Net return figures">
+            <Figure
+              label="Total net ROI"
+              value={summary.totalNetRoiPct ? formatRoi(summary.totalNetRoiPct) : '–'}
+              hint={`${summary.withNetReturn} ${summary.withNetReturn === 1 ? 'trade' : 'trades'} added up, not compounded`}
+            />
             <Figure
               label="Average net ROI"
               value={summary.averageNetRoiPct ? formatRoi(summary.averageNetRoiPct) : '–'}
@@ -97,8 +105,10 @@ export function ReturnsFigures({ summary, closed }: { summary: ReturnsSummary; c
             />
           </dl>
           <p className="border-t border-line px-4 py-3 text-xs text-subtle">
-            Averages of single-trade returns, never added up or compounded. Profit and loss here are after charges, so
-            they can differ from the wins and losses above, which compare exit and entry. {RETURNS_DISCLAIMER}
+            The total adds up every trade&rsquo;s net return, as if the same margin went into each trade. It is not
+            compounded and is not any account&rsquo;s return. Averages are per trade. Profit and loss here are after
+            charges, so they can differ from the wins and losses above, which compare exit and entry.{' '}
+            {RETURNS_DISCLAIMER}
           </p>
         </>
       )}
@@ -138,13 +148,13 @@ function SignedBars({
   const H = W < 480 ? 190 : 220;
   const PAD = { top: 12, right: 12, bottom: everyLabel ? 30 : 14, left: 44 };
   const values = bars.map((b) => num(b.value));
-  const most = Math.max(1, ...values.map(Math.abs));
-  const step = niceStep(most);
-  const top = Math.ceil(most / step) * step;
-  const hasNegative = values.some((v) => v < 0);
-  const hasPositive = values.some((v) => v > 0);
-  const upper = hasPositive || !hasNegative ? top : 0;
-  const lower = hasNegative ? -top : 0;
+  // Each side of zero only as deep as its own largest bar, on one step, so a small loss beside a large gain does
+  // not leave half the chart empty.
+  const highest = Math.max(0, ...values);
+  const deepest = Math.max(0, ...values.map((v) => -v));
+  const step = niceStep(Math.max(1, highest, deepest));
+  const upper = highest > 0 || deepest === 0 ? Math.ceil(Math.max(highest, 1) / step) * step : 0;
+  const lower = deepest > 0 ? -Math.ceil(deepest / step) * step : 0;
   const plot = H - PAD.top - PAD.bottom;
   const y = (v: number) => PAD.top + ((upper - v) / (upper - lower)) * plot;
   const zero = y(0);
@@ -255,7 +265,7 @@ function SignedBars({
               {bars.map((b) => (
                 <tr key={b.key} className="border-t border-line">
                   {b.cells.map((cell, i) => (
-                    <td key={i} className={clsx('px-3 py-1.5', i === 0 ? 'font-sans' : 'text-right')}>
+                    <td key={i} className={clsx('whitespace-nowrap px-3 py-1.5', i === 0 ? 'font-sans' : 'text-right')}>
                       {cell}
                     </td>
                   ))}
@@ -326,38 +336,77 @@ export function TradeReturnsChart({ records }: { records: PublicTradeRecord[] })
   );
 }
 
-/** Average net ROI per calendar month, with how many trades each average rests on. */
-export function MonthlyReturnsChart({
-  months,
-}: {
-  months: { month: string; trades: number; averageNetRoiPct: string }[];
-}) {
-  if (months.length < 2) return null;
-  const bars: Bar[] = months.map((m) => ({
-    key: m.month,
-    value: m.averageNetRoiPct,
-    label: monthLabel(`${m.month}-01`),
+type MonthReturns = { month: string } & PeriodReturns;
+type WeekReturns = { week: string } & PeriodReturns;
+
+/**
+ * Net ROI month by month or week by week: each bar adds up the trades that closed in it, and the tooltip and table
+ * add the average per trade and the running total.
+ */
+export function PeriodReturnsChart({ months, weeks }: { months: MonthReturns[]; weeks: WeekReturns[] }) {
+  const [unit, setUnit] = useState<ReturnsPeriod>(months.length > 1 ? 'month' : 'week');
+  if (months.length < 2 && weeks.length < 2) return null;
+  const rows =
+    unit === 'month'
+      ? months.map((m) => ({
+          ...m,
+          key: m.month,
+          short: monthLabel(`${m.month}-01`),
+          long: monthLong(`${m.month}-01`),
+        }))
+      : weeks.map((w) => ({ ...w, key: w.week, short: shortDate(w.week), long: longDate(w.week) }));
+  const bars: Bar[] = rows.map((r) => ({
+    key: r.key,
+    value: r.totalNetRoiPct,
+    label: r.short,
     tooltip: (
       <>
-        <p className="font-semibold">{monthLong(`${m.month}-01`)}</p>
+        <p className="font-semibold">{unit === 'week' ? `Week of ${r.long}` : r.long}</p>
         <ul className="mt-1 space-y-0.5">
-          <TooltipRow label="Average net ROI" value={formatRoi(m.averageNetRoiPct)} fill={fillOf(m.averageNetRoiPct)} />
-          <TooltipRow label="Trades" value={m.trades} />
+          <TooltipRow label="Total net ROI" value={formatRoi(r.totalNetRoiPct)} fill={fillOf(r.totalNetRoiPct)} />
+          <TooltipRow label="Average per trade" value={formatRoi(r.averageNetRoiPct)} />
+          <TooltipRow label="Trades" value={r.trades} />
+          <TooltipRow label="Running total" value={formatRoi(r.runningTotalNetRoiPct)} />
         </ul>
       </>
     ),
-    cells: [monthLong(`${m.month}-01`), m.trades, formatRoi(m.averageNetRoiPct)],
+    cells: [
+      r.long,
+      r.trades,
+      formatRoi(r.totalNetRoiPct),
+      formatRoi(r.averageNetRoiPct),
+      formatRoi(r.runningTotalNetRoiPct),
+    ],
   }));
   return (
-    <section aria-labelledby="monthly-returns-title" className="rounded-xl border border-line bg-surface p-3 sm:p-4">
-      <h3 id="monthly-returns-title" className="px-1 text-sm font-semibold">
-        Average net ROI by month
-      </h3>
-      <p className="px-1 pb-2 text-xs text-subtle">By the month each trade closed. An average, not a monthly total.</p>
+    <section
+      aria-labelledby="period-returns-title"
+      className="min-w-0 rounded-xl border border-line bg-surface p-3 sm:p-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <h3 id="period-returns-title" className="text-sm font-semibold">
+          Net ROI {unit === 'month' ? 'month by month' : 'week by week'}
+        </h3>
+        <Segmented<ReturnsPeriod>
+          label="Show net ROI by"
+          value={unit}
+          onChange={setUnit}
+          className="w-52"
+          options={[
+            { value: 'month', label: 'Monthly' },
+            { value: 'week', label: 'Weekly' },
+          ]}
+        />
+      </div>
+      <p className="px-1 pb-2 pt-1 text-xs text-subtle">
+        Each bar adds up the net ROI of the trades that closed that {unit}
+        {unit === 'week' ? ', Monday to Sunday' : ''}, not compounded. A {unit} without one is left out.
+      </p>
       <SignedBars
+        key={unit}
         bars={bars}
-        caption={`Average net return per trade in each of ${bars.length} months.`}
-        columns={['Month', 'Trades', 'Average net ROI']}
+        caption={`Total net return of the trades closed in each of ${bars.length} ${unit}s, oldest first.`}
+        columns={[unit === 'month' ? 'Month' : 'Week of', 'Trades', 'Total', 'Average', 'Running total']}
       />
     </section>
   );
@@ -369,7 +418,10 @@ export function InstrumentReturns({ rows }: { rows: AverageReturn[] }) {
   const most = Math.max(...rows.map((r) => Math.abs(num(r.averageNetRoiPct))), 1);
   const anyNegative = rows.some((r) => num(r.averageNetRoiPct) < 0);
   return (
-    <section aria-labelledby="instrument-returns-title" className="rounded-xl border border-line bg-surface p-4">
+    <section
+      aria-labelledby="instrument-returns-title"
+      className="min-w-0 rounded-xl border border-line bg-surface p-4"
+    >
       <h3 id="instrument-returns-title" className="text-sm font-semibold">
         Average net ROI by instrument
       </h3>

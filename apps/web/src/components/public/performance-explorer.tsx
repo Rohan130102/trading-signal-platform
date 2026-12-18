@@ -30,7 +30,7 @@ import {
   writeFilters,
 } from './record-filters';
 import { RecordList } from './record-list';
-import { InstrumentReturns, MonthlyReturnsChart, ReturnsFigures, TradeReturnsChart } from './record-returns';
+import { InstrumentReturns, PeriodReturnsChart, ReturnsFigures, TradeReturnsChart } from './record-returns';
 import { longDate } from './dates';
 import { When } from './when';
 
@@ -182,6 +182,9 @@ export function PerformanceExplorer({
   if (filters.symbol && !symbols.includes(filters.symbol)) symbols.push(filters.symbol);
   const single = data.instruments.length === 1 ? data.instruments[0] : undefined;
   const notEntered = data.counts.cancelled;
+  // Absent only for a moment while the server and the page are on different releases.
+  const weeks = data.weeklyReturns ?? [];
+  const periods = data.monthlyReturns.length > 1 || weeks.length > 1;
   const instrumentRows: BreakdownRow[] = data.instruments.map((i) => ({
     key: i.symbol,
     label: i.symbol,
@@ -403,14 +406,9 @@ export function PerformanceExplorer({
             </section>
 
             <TradeReturnsChart records={data.records} />
-            {(data.monthlyReturns.length > 1 || data.returnsByInstrument.length > 1) && (
-              <div
-                className={clsx(
-                  'grid gap-3',
-                  data.monthlyReturns.length > 1 && data.returnsByInstrument.length > 1 && 'lg:grid-cols-2',
-                )}
-              >
-                <MonthlyReturnsChart months={data.monthlyReturns} />
+            {(periods || data.returnsByInstrument.length > 1) && (
+              <div className={clsx('grid gap-3', periods && data.returnsByInstrument.length > 1 && 'lg:grid-cols-2')}>
+                <PeriodReturnsChart months={data.monthlyReturns} weeks={weeks} />
                 <InstrumentReturns rows={data.returnsByInstrument} />
               </div>
             )}

@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
-import { formatExpiry } from '@signaldesk/domain';
+import { formatExpiry, toDec } from '@signaldesk/domain';
 import { describe, expect, it } from 'vitest';
-import { act, admin, ctx, instrumentId, newSubscriber, publish, withDb } from './helpers.js';
+import { act, admin, Client, ctx, instrumentId, newSubscriber, publish, withDb } from './helpers.js';
 
 /*
  * Percentage returns, instrument financial settings, options contracts, and the "trade will not open" fixes, each
@@ -261,6 +261,49 @@ describe('returns of closed trades (the desk worked examples, through the API)',
         /cannot change/,
       );
     });
+  });
+});
+
+describe('About Us: total net ROI, month by month and week by week', () => {
+  it('adds the net returns up, and the months, the weeks and the running total all agree with the total', async () => {
+    const win = await closedTrade('BTC/USD', 'BUY', '50000', '50200');
+    const loss = await closedTrade('BTC/USD', 'BUY', '50000', '49800');
+    const approval = await admin().post('/admin/compliance/public-performance/approvals', {
+      jurisdiction: 'Test jurisdiction',
+      scope: 'Automated test only',
+      reviewerName: 'Test Reviewer',
+      documentReference: 'TEST-DOC-ROI',
+      effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    expect(approval.status).toBe(201);
+    try {
+      const body = (await new Client(null, ctx().gatedApi).get('/public/performance')).body;
+      const records = body.records as { ref: string; returns: { netRoiPct: string | null } | null }[];
+      expect(records.find((r) => r.ref === win.ref)?.returns?.netRoiPct).toBe('56.1');
+      expect(records.find((r) => r.ref === loss.ref)?.returns?.netRoiPct).toBe('-79.9');
+
+      // Decimal sums, the way the figures are added: never through floating point.
+      const { returns, monthlyReturns, weeklyReturns } = body as {
+        returns: { withNetReturn: number; totalNetRoiPct: string };
+        monthlyReturns: { trades: number; totalNetRoiPct: string; runningTotalNetRoiPct: string }[];
+        weeklyReturns: { week: string; trades: number; totalNetRoiPct: string; runningTotalNetRoiPct: string }[];
+      };
+      const listed = records.filter((r) => r.returns?.netRoiPct != null);
+      expect(returns.withNetReturn).toBeGreaterThanOrEqual(listed.length);
+      for (const periods of [monthlyReturns, weeklyReturns]) {
+        expect(periods.reduce((n, p) => n + p.trades, 0)).toBe(returns.withNetReturn);
+        const sum = periods.reduce((n, p) => n.plus(toDec(p.totalNetRoiPct)), toDec('0'));
+        expect(sum.equals(toDec(returns.totalNetRoiPct))).toBe(true);
+        expect(toDec(periods.at(-1)?.runningTotalNetRoiPct ?? '0').equals(sum)).toBe(true);
+      }
+      // Weeks start on Monday and come oldest first.
+      for (const w of weeklyReturns) expect(new Date(`${w.week}T00:00:00Z`).getUTCDay()).toBe(1);
+      expect([...weeklyReturns].map((w) => w.week).sort()).toEqual(weeklyReturns.map((w) => w.week));
+      expect(JSON.stringify(body)).not.toMatch(/basis|HYPOTHETICAL|DECLARED|verified/i);
+    } finally {
+      await admin().post(`/admin/compliance/public-performance/approvals/${approval.body.id}/revoke`);
+    }
   });
 });
 

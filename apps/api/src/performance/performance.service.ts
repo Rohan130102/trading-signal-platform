@@ -6,7 +6,8 @@ import {
   endOfLocalDateExclusive,
   type FinishedTrade,
   localDateToInstant,
-  monthlyAverageReturn,
+  monthlyReturns,
+  weeklyReturns,
   type PerformanceReport,
   type PublicTradeRecord,
   type ReportTrade,
@@ -206,6 +207,7 @@ export class PerformanceService {
           returns: closed ? returns : null,
         };
       });
+    const returnsTrades = PerformanceService.returnsTrades(rows);
     // A running total keeps every step, so it still adds up; an unlisted trade's step just carries no name.
     const unnamed = <P extends { ref: string }>(p: P): P => (unlistedRefs.has(p.ref) ? { ...p, ref: '' } : p);
     return {
@@ -218,10 +220,12 @@ export class PerformanceService {
       byDirection: resultsBy(trades, (t) => t.direction ?? null, ['BUY', 'SELL']),
       byTradeType: resultsBy(trades, (t) => t.tradeType ?? null, [...TRADE_TYPES, null]),
       runningByInstrument: runningTotals(trades).map(({ symbol, points }) => ({ symbol, points: points.map(unnamed) })),
-      // Net returns per trade, averaged; never added up into a portfolio figure.
-      returns: summarizeReturns(PerformanceService.returnsTrades(rows)),
-      returnsByInstrument: averageReturnBy(PerformanceService.returnsTrades(rows), (t) => t.symbol),
-      monthlyReturns: monthlyAverageReturn(PerformanceService.returnsTrades(rows), tz),
+      // Net returns per trade: averages, and totals that add them up as if each trade had the same margin. Never
+      // compounded.
+      returns: summarizeReturns(returnsTrades),
+      returnsByInstrument: averageReturnBy(returnsTrades, (t) => t.symbol),
+      monthlyReturns: monthlyReturns(returnsTrades, tz),
+      weeklyReturns: weeklyReturns(returnsTrades, tz),
       instrumentTypes: [...new Set(rows.map(({ spec }) => spec.assetClass))].sort(),
     };
   }

@@ -24,7 +24,7 @@ import type { TemplateTone } from './templates.js';
 import type { LatestInstruction } from './stop-loss.js';
 import type { PublishMode, TradeCategory, TradeType } from './trade-type.js';
 import type { OptionContract } from './options.js';
-import type { FinancialConfig, ReturnsSummary, TradeReturns } from './returns.js';
+import type { FinancialConfig, PeriodReturns, ReturnsSummary, TradeReturns } from './returns.js';
 
 /** Response shapes. The API constructs these explicitly; nothing else crosses the boundary. */
 
@@ -304,7 +304,7 @@ export interface PublicTradeRecord {
   returns: TradeReturns | null;
 }
 
-/** Average net return of a group of trades (an instrument, a month). Never a sum of percentages. */
+/** Average net return of the trades on one instrument. */
 export interface AverageReturn {
   key: string;
   trades: number;
@@ -327,8 +327,10 @@ export interface PublicPerformanceResponse extends PerformanceSummary {
   /** Net returns per trade: averages, counts after charges, best and worst, with their coverage. */
   returns: ReturnsSummary;
   returnsByInstrument: AverageReturn[];
-  /** By calendar month in the desk's time zone, oldest first. */
-  monthlyReturns: { month: string; trades: number; averageNetRoiPct: string }[];
+  /** By calendar month in the desk's time zone, oldest first: averages, totals and a running total. */
+  monthlyReturns: ({ month: string } & PeriodReturns)[];
+  /** The same by calendar week (Monday to Sunday); `week` is the date of its Monday. */
+  weeklyReturns: ({ week: string } & PeriodReturns)[];
   /** Instrument types that have trades in this record, for the type filter. */
   instrumentTypes: string[];
   dataResetAt: string | null;
