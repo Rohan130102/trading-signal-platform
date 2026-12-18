@@ -1,17 +1,28 @@
 'use client';
 
-import type { DashboardResponse, TradeSummary } from '@signaldesk/domain';
+import type { DashboardResponse, TradeStatus, TradeSummary } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, CheckCircle2, CircleAlert, FileEdit, Megaphone, Plus, Siren } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  ChevronRight,
+  CircleAlert,
+  FileEdit,
+  Megaphone,
+  Plus,
+  Siren,
+} from 'lucide-react';
 import Link from 'next/link';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 import { DispatchStatus } from '@/components/admin/dispatch';
-import { NetRoi } from '@/components/returns';
+import { RoiHeadline } from '@/components/returns';
 import { AwaitingActions } from '@/components/admin/quick-activate';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
 import { PositionalBadge, TrialBadge } from '@/components/trade-extras';
 import {
+  Badge,
   Button,
   buttonClass,
   Card,
@@ -31,50 +42,134 @@ import { api } from '@/lib/api';
 import { formatDateTime, formatRelative, newKey, signedPoints } from '@/lib/format';
 import { formatPrice, tradeName } from '@signaldesk/domain';
 
-function TradeLine({ trade }: { trade: TradeSummary }) {
+type Trade = DashboardResponse['active'][number];
+
+/** The direction, in a column of its own width so the names line up. */
+function Direction({ trade }: { trade: TradeSummary }) {
   return (
-    <>
+    <span className="flex w-14 shrink-0">
       <DirectionBadge direction={trade.direction} />
-      <span className="font-semibold">{tradeName(trade)}</span>
-      <span className="num text-xs text-subtle">{trade.ref}</span>
-      <StatusBadge status={trade.status} />
-      <PositionalBadge category={trade.category} />
-      <TrialBadge trial={trade.publishMode === 'TRIAL'} />
-      {trade.priority === 'PRIORITY' && <Siren className="size-3.5 text-update" aria-label="Priority" />}
-      <span className="num ml-auto text-[13px] text-muted">
-        {trade.stopLoss === null ? (
-          'Upcoming'
-        ) : (
-          <>
-            SL <span className="text-stop">{formatPrice(trade, trade.stopLoss)}</span>
-          </>
-        )}
-      </span>
-    </>
+    </span>
   );
 }
 
-function TradeRow({ trade }: { trade: TradeSummary }) {
-  // A trade awaiting entry can be activated from here, by the same operation as its page.
-  if (trade.status === 'PUBLISHED') {
-    return (
-      <li className="border-t border-line px-4 py-2.5 sm:px-5">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <TradeLine trade={trade} />
+/**
+ * The name on the first line, with the room to be read in full on a phone; under it the reference and only what
+ * sets this trade apart (its state when it is not the list's usual one, positional, trial, priority), then any note.
+ */
+function TradeSummaryLine({ trade, usual, note }: { trade: TradeSummary; usual: TradeStatus; note?: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      <Direction trade={trade} />
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold [overflow-wrap:anywhere]">{tradeName(trade)}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          <span className="num text-xs text-subtle">{trade.ref}</span>
+          {trade.status !== usual && <StatusBadge status={trade.status} />}
+          <PositionalBadge category={trade.category} />
+          <TrialBadge trial={trade.publishMode === 'TRIAL'} />
+          {trade.priority === 'PRIORITY' && (
+            <Badge tone="update">
+              <Siren className="size-3" aria-hidden /> Priority
+            </Badge>
+          )}
+          {note && <span className="text-xs text-subtle">{note}</span>}
         </div>
-        <div className="mt-2 sm:ml-auto sm:max-w-80">
-          <AwaitingActions trade={trade} />
-        </div>
-      </li>
-    );
-  }
+      </div>
+    </div>
+  );
+}
+
+/** Rows open their trade; the arrow says so where there is room for it. */
+const Chevron = () => <ChevronRight className="hidden size-4 shrink-0 text-subtle sm:block" aria-hidden />;
+
+/** One level on the right of a row: what to watch for this trade. */
+function Level({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <p className="shrink-0 text-right">
+      <span className="block text-[11px] text-muted">{label}</span>
+      <span className={`num block text-[13px] font-medium ${className ?? ''}`}>{children}</span>
+    </p>
+  );
+}
+
+function entryText(trade: TradeSummary): string {
+  return trade.entryType === 'RANGE'
+    ? `${formatPrice(trade, trade.entryLow)} – ${formatPrice(trade, trade.entryHigh)}`
+    : formatPrice(trade, trade.entryLow);
+}
+
+/** A trade awaiting entry: its entry, how long it has waited, and Open Trade beside Activate Trade. */
+function AwaitingRow({ trade }: { trade: Trade }) {
+  return (
+    <li className="border-t border-line px-4 py-3 sm:px-5">
+      <div className="flex items-center gap-3">
+        <TradeSummaryLine
+          trade={trade}
+          usual="PUBLISHED"
+          note={
+            <time dateTime={trade.publishedAt} title={formatDateTime(trade.publishedAt)}>
+              Published {formatRelative(trade.publishedAt)}
+            </time>
+          }
+        />
+        <Level label="Entry">{entryText(trade)}</Level>
+      </div>
+      <div className="mt-2.5 sm:ml-auto sm:max-w-80">
+        <AwaitingActions trade={trade} />
+      </div>
+    </li>
+  );
+}
+
+/** A live trade: where its stop-loss is, one tap from its page. */
+function ActiveRow({ trade }: { trade: Trade }) {
   return (
     <li>
       <Link
         href={`/admin/trades/${trade.id}`}
-        className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 transition-colors hover:bg-neutral-soft sm:px-5"
+        className="flex items-center gap-3 border-t border-line px-4 py-3 transition-colors hover:bg-neutral-soft sm:px-5"
       >
-        <TradeLine trade={trade} />
+        <TradeSummaryLine trade={trade} usual="ACTIVE" />
+        {trade.stopLoss === null ? (
+          <Level label="Stop-loss" className="text-muted">
+            Upcoming
+          </Level>
+        ) : (
+          <Level label="Stop-loss" className="text-stop">
+            {formatPrice(trade, trade.stopLoss)}
+          </Level>
+        )}
+        <Chevron />
+      </Link>
+    </li>
+  );
+}
+
+/** A finished trade, led by its net return like a statement line. */
+function ClosedRow({ trade }: { trade: Trade }) {
+  const when = trade.closedAt ?? trade.publishedAt;
+  return (
+    <li>
+      <Link
+        href={`/admin/trades/${trade.id}`}
+        className="flex items-center gap-3 border-t border-line px-4 py-3 transition-colors hover:bg-neutral-soft sm:px-5"
+      >
+        <Direction trade={trade} />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold [overflow-wrap:anywhere]">{tradeName(trade)}</p>
+          <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
+            <span className="num text-subtle">{trade.ref}</span>
+            <span className="num">
+              {trade.aggregate?.weightedPoints ? signedPoints(trade.aggregate.weightedPoints) : 'Not measured'}
+            </span>
+            <time dateTime={when} title={formatDateTime(when)} className="text-subtle">
+              {formatRelative(when)}
+            </time>
+          </p>
+        </div>
+        <RoiHeadline value={trade.returns?.netRoiPct} />
+        <Chevron />
       </Link>
     </li>
   );
@@ -87,22 +182,7 @@ function trialHint(trades: TradeSummary[]): string | undefined {
   return trials > 0 ? `plus ${trials} trial${trials === 1 ? '' : 's'}` : undefined;
 }
 
-function TradeList({ title, trades, empty }: { title: string; trades: TradeSummary[]; empty: string }) {
-  return (
-    <Card>
-      <CardHeader title={`${title} (${trades.length})`} />
-      {trades.length === 0 ? (
-        <p className="border-t border-line px-4 py-4 text-sm text-muted sm:px-5">{empty}</p>
-      ) : (
-        <ul>
-          {trades.map((t) => (
-            <TradeRow key={t.id} trade={t} />
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
-}
+const cardLink = 'text-[13px] text-muted underline underline-offset-2 hover:text-text';
 
 function AnnouncementDialog({ onClose }: { onClose: () => void }) {
   const client = useQueryClient();
@@ -203,6 +283,7 @@ export default function AdminDashboard() {
     );
   }
   const d = dash.data;
+  const waiting = d.awaitingEntry.length > 0;
   return (
     <>
       <PageHeader title="Dashboard" action={publish} />
@@ -228,7 +309,12 @@ export default function AdminDashboard() {
       <Card className="mb-4">
         <dl className="grid grid-cols-2 divide-line sm:grid-cols-4 sm:divide-x">
           <Stat label="Active trades" value={liveOnly(d.active)} hint={trialHint(d.active)} />
-          <Stat label="Awaiting entry" value={liveOnly(d.awaitingEntry)} hint={trialHint(d.awaitingEntry)} />
+          <Stat
+            label="Awaiting entry"
+            value={liveOnly(d.awaitingEntry)}
+            hint={trialHint(d.awaitingEntry)}
+            tone={liveOnly(d.awaitingEntry) > 0 ? 'update' : undefined}
+          />
           <Stat
             label="Active subscribers"
             value={d.subscribers.active}
@@ -244,8 +330,43 @@ export default function AdminDashboard() {
       {/* One column on a phone, never wider than the screen: long activity lines are cut off, not allowed to widen it. */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="flex flex-col gap-4">
-          <TradeList title="Active" trades={d.active} empty="No trades are active." />
-          <TradeList title="Awaiting entry" trades={d.awaitingEntry} empty="No signals are waiting for entry." />
+          {/* What needs a decision comes first: trades waiting for their entry. */}
+          <Card className={waiting ? 'border-update/40' : undefined}>
+            <CardHeader
+              title={`Awaiting entry (${d.awaitingEntry.length})`}
+              description={waiting ? 'Activate each one when its entry is reached.' : undefined}
+            />
+            {waiting ? (
+              <ul>
+                {d.awaitingEntry.map((t) => (
+                  <AwaitingRow key={t.id} trade={t} />
+                ))}
+              </ul>
+            ) : (
+              <p className="border-t border-line px-4 py-4 text-sm text-muted sm:px-5">
+                No signals are waiting for entry.
+              </p>
+            )}
+          </Card>
+          <Card>
+            <CardHeader
+              title={`Active (${d.active.length})`}
+              action={
+                <Link href="/admin/trades" className={cardLink}>
+                  All trades
+                </Link>
+              }
+            />
+            {d.active.length === 0 ? (
+              <p className="border-t border-line px-4 py-4 text-sm text-muted sm:px-5">No trades are active.</p>
+            ) : (
+              <ul>
+                {d.active.map((t) => (
+                  <ActiveRow key={t.id} trade={t} />
+                ))}
+              </ul>
+            )}
+          </Card>
           {d.drafts > 0 && (
             <Link
               href="/admin/compose"
@@ -260,10 +381,7 @@ export default function AdminDashboard() {
             <CardHeader
               title="Recently closed"
               action={
-                <Link
-                  href="/admin/performance"
-                  className="text-[13px] text-muted underline underline-offset-2 hover:text-text"
-                >
+                <Link href="/admin/performance" className={cardLink}>
                   Performance
                 </Link>
               }
@@ -273,24 +391,7 @@ export default function AdminDashboard() {
             ) : (
               <ul>
                 {d.recentlyClosed.map((t) => (
-                  <li key={t.id}>
-                    <Link
-                      href={`/admin/trades/${t.id}`}
-                      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 hover:bg-neutral-soft sm:px-5"
-                    >
-                      <DirectionBadge direction={t.direction} />
-                      <span className="font-semibold">{tradeName(t)}</span>
-                      <span className="num text-xs text-subtle">{t.ref}</span>
-                      <span className="num ml-auto flex items-baseline gap-2 text-[13px]">
-                        {t.aggregate?.weightedPoints ? (
-                          signedPoints(t.aggregate.weightedPoints)
-                        ) : (
-                          <span className="text-muted">Not measured</span>
-                        )}
-                        <NetRoi returns={t.returns} />
-                      </span>
-                    </Link>
-                  </li>
+                  <ClosedRow key={t.id} trade={t} />
                 ))}
               </ul>
             )}
@@ -301,10 +402,7 @@ export default function AdminDashboard() {
             <CardHeader
               title="Notification system"
               action={
-                <Link
-                  href="/admin/notifications"
-                  className="text-[13px] text-muted underline underline-offset-2 hover:text-text"
-                >
+                <Link href="/admin/notifications" className={cardLink}>
                   Details
                 </Link>
               }
@@ -324,6 +422,33 @@ export default function AdminDashboard() {
               </p>
             </div>
           </Card>
+          {d.expiring.length > 0 && (
+            <Card>
+              <CardHeader
+                title="Expiring soon"
+                action={
+                  <Link href="/admin/subscribers?access=EXPIRING" className={cardLink}>
+                    All
+                  </Link>
+                }
+              />
+              <ul>
+                {d.expiring.map((u) => (
+                  <li key={u.id}>
+                    <Link
+                      href={`/admin/subscribers/${u.id}`}
+                      className="flex items-center justify-between gap-3 border-t border-line px-4 py-2.5 text-sm hover:bg-neutral-soft sm:px-5"
+                    >
+                      <span className="min-w-0 truncate font-medium">{u.name}</span>
+                      {u.expiresAt && (
+                        <span className="shrink-0 text-[13px] text-update">{formatRelativeFuture(u.expiresAt)}</span>
+                      )}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
           <Card>
             <CardHeader title="Recent signals and updates" />
             {d.recentEvents.length === 0 ? (
@@ -368,36 +493,6 @@ export default function AdminDashboard() {
               </ul>
             )}
           </Card>
-          {d.expiring.length > 0 && (
-            <Card>
-              <CardHeader
-                title="Expiring soon"
-                action={
-                  <Link
-                    href="/admin/subscribers?access=EXPIRING"
-                    className="text-[13px] text-muted underline underline-offset-2 hover:text-text"
-                  >
-                    All
-                  </Link>
-                }
-              />
-              <ul>
-                {d.expiring.map((u) => (
-                  <li key={u.id}>
-                    <Link
-                      href={`/admin/subscribers/${u.id}`}
-                      className="flex items-center justify-between gap-3 border-t border-line px-4 py-2.5 text-sm hover:bg-neutral-soft sm:px-5"
-                    >
-                      <span className="min-w-0 truncate font-medium">{u.name}</span>
-                      {u.expiresAt && (
-                        <span className="shrink-0 text-[13px] text-update">{formatRelativeFuture(u.expiresAt)}</span>
-                      )}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
         </div>
       </div>
     </>
