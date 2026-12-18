@@ -9,7 +9,6 @@ import {
   tradeName,
 } from '@signaldesk/domain';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { OptionLine } from '@/components/returns';
@@ -23,6 +22,7 @@ import {
 } from '@/components/trade-extras';
 import { Badge, Card, ErrorState, Loading } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
+import { BackToList } from '@/lib/back';
 import { formatDateTime } from '@/lib/format';
 
 const STATE_HELP: Record<string, string> = {
@@ -37,14 +37,7 @@ const STATE_HELP: Record<string, string> = {
 export default function TradePage() {
   const { id } = useParams<{ id: string }>();
   const trade = useQuery({ queryKey: ['trade', id], queryFn: () => api.get<TradeDetail>(`/trades/${id}`) });
-  const back = (
-    <Link
-      href="/app"
-      className="-ml-1 inline-flex items-center gap-1 rounded px-1 text-[13px] text-muted hover:text-text"
-    >
-      <ArrowLeft className="size-3.5" aria-hidden /> Signals
-    </Link>
-  );
+  const back = <BackToList />;
   if (trade.isPending) return <Loading rows={2} label="Loading trade" />;
   if (trade.isError) {
     return (
@@ -61,6 +54,7 @@ export default function TradePage() {
     );
   }
   const t = trade.data;
+  const finished = t.status === 'CLOSED' || t.status === 'CANCELLED' || t.status === 'EXPIRED';
   return (
     <>
       {back}
@@ -82,6 +76,12 @@ export default function TradePage() {
 
       <Card className="mt-4 p-4 sm:p-5">
         <p className="mb-3 text-sm text-muted">{STATE_HELP[t.status] ?? STATUS_LABELS[t.status]}</p>
+        {/* A finished trade leads with how it went; its levels are history, so the stop-loss is one of them. */}
+        {finished && t.outcome && (
+          <div className="mb-4">
+            <OutcomeSummary outcome={t.outcome} precision={t.pricePrecision} currency={t.quoteCurrency} />
+          </div>
+        )}
         <Levels
           precision={t.pricePrecision}
           entryLow={t.entryLow}
@@ -89,9 +89,11 @@ export default function TradePage() {
           entryType={t.entryType}
           targets={t.targets}
           stopLoss={t.stopLoss}
-          hideStop
+          originalStopLoss={finished ? t.originalStopLoss : undefined}
+          hideStop={!finished}
+          currency={t.option ? t.quoteCurrency : undefined}
         />
-        {t.stopLoss !== null && (
+        {!finished && t.stopLoss !== null && (
           <div className="mt-4">
             <StopPanel
               stopLoss={t.stopLoss}
@@ -107,7 +109,7 @@ export default function TradePage() {
         {t.entryExpiresAt && t.status === 'PUBLISHED' && (
           <p className="mt-3 text-[13px] text-muted">Entry valid until {formatDateTime(t.entryExpiresAt)}.</p>
         )}
-        {t.outcome && (
+        {!finished && t.outcome && (
           <div className="mt-4">
             <OutcomeSummary outcome={t.outcome} precision={t.pricePrecision} currency={t.quoteCurrency} />
           </div>

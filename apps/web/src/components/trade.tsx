@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  currencySymbol,
   eventHeading,
   CLOSE_REASON_LABELS,
   type Direction,
@@ -21,6 +22,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
+  ChevronRight,
   Circle,
   Images,
   Megaphone,
@@ -133,15 +135,17 @@ export function PriceCell({
   tone,
   strike,
   note,
+  className,
 }: {
-  label: string;
+  label: ReactNode;
   value: string;
   tone?: 'stop' | 'success' | 'update';
   strike?: boolean;
   note?: ReactNode;
+  className?: string;
 }) {
   return (
-    <div className="min-w-0">
+    <div className={clsx('min-w-0', className)}>
       <dt className="text-xs text-muted">{label}</dt>
       <dd
         className={clsx(
@@ -159,7 +163,11 @@ export function PriceCell({
   );
 }
 
-/** Entry, targets and stop-loss. The same arrangement everywhere, so the eye learns where to look. */
+/**
+ * Entry, targets and stop-loss. The same arrangement everywhere, so the eye learns where to look: entry, then the
+ * stop-loss, then the targets in order. As many to a row as fit (three on a phone, two on the narrowest), so a
+ * trade with one or two targets reads in a single glance.
+ */
 export function Levels({
   precision,
   entryLow,
@@ -169,6 +177,8 @@ export function Levels({
   stopLoss,
   originalStopLoss,
   hideStop,
+  currency,
+  compact,
 }: {
   precision: number;
   entryLow?: string;
@@ -180,26 +190,33 @@ export function Levels({
   originalStopLoss?: string | null;
   /** The stop-loss is shown on its own nearby (the trade page's stop-loss panel). */
   hideStop?: boolean;
+  /** Prices with their currency sign, as options premiums are written ("₹100.00"). */
+  currency?: string;
+  /** Shorter labels, for a card in a list. */
+  compact?: boolean;
 }) {
-  const fmt = (v: string) => formatPrice({ pricePrecision: precision }, v);
+  const fmt = (v: string) =>
+    `${currency ? currencySymbol(currency) : ''}${formatPrice({ pricePrecision: precision }, v)}`;
   const moved = originalStopLoss != null && stopLoss !== null && originalStopLoss !== stopLoss;
   return (
-    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-[repeat(auto-fit,minmax(7.5rem,1fr))]">
+    <dl className="grid grid-cols-[repeat(auto-fit,minmax(5.75rem,1fr))] gap-x-3 gap-y-3">
       {entryLow !== undefined && (
         <PriceCell
           label={stopLoss === null ? 'Entry zone' : entryType === 'RANGE' ? 'Entry range' : 'Entry'}
           value={entryType === 'RANGE' ? `${fmt(entryLow)} – ${fmt(entryHigh as string)}` : fmt(entryLow)}
+          className={entryType === 'RANGE' ? 'col-span-2' : undefined}
         />
       )}
       {stopLoss !== null && !hideStop && (
         <PriceCell
-          label={moved ? 'Current stop-loss' : 'Stop-loss'}
+          label={moved && !compact ? 'Current stop-loss' : 'Stop-loss'}
           value={fmt(stopLoss)}
           tone="stop"
           note={
             moved ? (
               <>
-                Original <span className="num line-through decoration-1">{fmt(originalStopLoss as string)}</span>
+                {compact ? 'was ' : 'Original '}
+                <span className="num line-through decoration-1">{fmt(originalStopLoss as string)}</span>
               </>
             ) : undefined
           }
@@ -208,10 +225,19 @@ export function Levels({
       {targets.map((t) => (
         <PriceCell
           key={t.index}
-          label={t.status === 'HIT' ? `Target ${t.index}, reached` : `Target ${t.index}`}
+          label={
+            t.status === 'HIT' ? (
+              <span className="inline-flex items-center gap-1 text-success">
+                Target {t.index}
+                <Check className="size-3.5" aria-hidden />
+                <span className="sr-only">, reached</span>
+              </span>
+            ) : (
+              `Target ${t.index}`
+            )
+          }
           value={fmt(t.price)}
           tone={t.status === 'HIT' ? 'success' : undefined}
-          strike={t.status === 'HIT'}
         />
       ))}
     </dl>
@@ -442,27 +468,46 @@ function hasChangeLine(event: FeedEvent): boolean {
   ].includes(event.type);
 }
 
+/** Whether a trade in a list is finished: its levels are history, not instructions. */
+function isFinished(status: TradeStatus) {
+  return status === 'CLOSED' || status === 'CANCELLED' || status === 'EXPIRED';
+}
+
+/**
+ * A trade in the Signals list. The name, side and state first; then the levels, as many to a row as fit; then the
+ * current instruction, if there is one, and the latest update. Options trades name the contract and show the
+ * premium in rupees, the way the desk writes them.
+ */
 export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }) {
+  const upcoming = trade.stopLoss === null && trade.status === 'PUBLISHED';
+  const finished = isFinished(trade.status);
   return (
     <Link
       href={href}
       className={clsx(
-        'relative block overflow-hidden rounded-xl border border-line bg-surface pl-[17px] pr-4 py-4 transition-colors hover:border-line-strong before:absolute before:inset-y-0 before:left-0 before:w-[3px]',
+        'group relative block overflow-hidden rounded-xl border bg-surface pl-[17px] pr-4 py-3.5 transition-colors before:absolute before:inset-y-0 before:left-0 before:w-[3px] hover:border-line-strong',
         trade.direction === 'BUY' ? 'before:bg-buy' : 'before:bg-sell',
+        trade.priority === 'PRIORITY' && !finished ? 'border-update/40' : 'border-line',
       )}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <DirectionBadge direction={trade.direction} large />
-        <span className="text-[17px] font-semibold">{tradeName(trade)}</span>
+      <div className="flex items-start gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <DirectionBadge direction={trade.direction} large />
+          <span className="min-w-0 text-[17px] font-semibold leading-tight">{tradeName(trade)}</span>
+        </div>
+        <span className="shrink-0 pt-1">
+          {upcoming ? <Badge tone="update">Awaiting activation</Badge> : <StatusBadge status={trade.status} />}
+        </span>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <TradeTypeBadge type={trade.tradeType} />
         <PositionalBadge category={trade.category} />
         <TrialBadge trial={trade.publishMode === 'TRIAL'} />
-        {trade.stopLoss === null && trade.status === 'PUBLISHED' ? (
-          <Badge tone="update">Awaiting activation</Badge>
-        ) : (
-          <StatusBadge status={trade.status} />
+        {trade.priority === 'PRIORITY' && (
+          <Badge tone="update">
+            <Siren className="size-3" aria-hidden /> Priority
+          </Badge>
         )}
-        {trade.priority === 'PRIORITY' && <Badge tone="update">Priority</Badge>}
         <span className="num ml-auto text-xs text-subtle">{trade.ref}</span>
       </div>
       <OptionLine direction={trade.direction} option={trade.option} className="mt-1.5" />
@@ -475,6 +520,8 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
           targets={trade.targets}
           stopLoss={trade.stopLoss}
           originalStopLoss={trade.originalStopLoss}
+          currency={trade.option ? trade.quoteCurrency : undefined}
+          compact
         />
       </div>
       {trade.latestInstruction && (
@@ -482,9 +529,11 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
           <InstructionNote instruction={trade.latestInstruction} compact />
         </div>
       )}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line pt-2.5 text-[13px] text-muted">
-        <span className="min-w-0 truncate">{trade.updatesCount > 0 ? trade.lastEventTitle : 'No updates yet'}</span>
-        <span className="flex items-center gap-3">
+      <div className="mt-3 flex items-center justify-between gap-3 border-t border-line pt-2.5 text-[13px] text-muted">
+        <span className="min-w-0 truncate">
+          {trade.updatesCount > 0 && trade.lastEventTitle ? trade.lastEventTitle : 'Published'}
+        </span>
+        <span className="flex shrink-0 items-center gap-3">
           {trade.attachmentCount > 0 && (
             <span
               className="inline-flex items-center gap-1 text-xs text-muted"
@@ -495,7 +544,11 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
               <span className="sr-only">screenshots</span>
             </span>
           )}
-          {trade.lastEventAt && <Time iso={trade.lastEventAt} />}
+          <Time iso={trade.lastEventAt ?? trade.publishedAt} />
+          <ChevronRight
+            className="size-4 text-subtle transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none"
+            aria-hidden
+          />
         </span>
       </div>
     </Link>
@@ -570,7 +623,7 @@ export function OutcomeSummary({
         {label && <Badge tone={tone}>{label}</Badge>}
         {outcome.reason && <span className="text-sm text-muted">{CLOSE_REASON_LABELS[outcome.reason]}</span>}
       </div>
-      <dl className="mt-2 grid grid-cols-2 gap-3">
+      <dl className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(5.75rem,1fr))] gap-3">
         {outcome.averageExit && (
           <PriceCell
             label={outcome.closedFraction === '1' ? 'Exit' : 'Average exit'}
@@ -579,7 +632,12 @@ export function OutcomeSummary({
         )}
         {outcome.weightedPoints && <PriceCell label="Result" value={signedPoints(outcome.weightedPoints)} />}
         {returns?.netRoiPct && (
-          <PriceCell label="Net ROI" value={formatRoi(returns.netRoiPct)} tone={roiTone(returns.netRoiPct)} />
+          <PriceCell
+            label="Net ROI"
+            value={formatRoi(returns.netRoiPct)}
+            tone={roiTone(returns.netRoiPct)}
+            className="[&>dd:first-of-type]:text-[19px] [&>dd:first-of-type]:leading-tight"
+          />
         )}
         {outcome.closedFraction !== '1' && <PriceCell label="Closed so far" value={percent(outcome.closedFraction)} />}
       </dl>

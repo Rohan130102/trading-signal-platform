@@ -10,6 +10,7 @@ import { SessionGate } from '@/components/shell/session-gate';
 import { Notices, SubscriptionStatus } from '@/components/subscriber/status';
 import { TrialGreeting } from '@/components/subscriber/trial-greeting';
 import { Logo } from '@/components/ui';
+import { useTrackAppPath } from '@/lib/back';
 import { registerServiceWorker } from '@/lib/push';
 import { RealtimeProvider, useRealtime, useStartRealtimeFromHead } from '@/lib/realtime';
 
@@ -24,6 +25,7 @@ const NAV = [
 
 function Shell({ children, serviceName }: { children: ReactNode; serviceName: string }) {
   const pathname = usePathname();
+  useTrackAppPath();
   const { unread } = useRealtime();
   // Alerts reads the stream from where it left off; every other page starts live from now.
   useStartRealtimeFromHead(pathname !== '/app/alerts');
