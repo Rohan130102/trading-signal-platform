@@ -2,36 +2,45 @@
 
 import {
   canArchiveTrade,
-  STATUS_LABELS,
-  TRADE_STATUSES,
-  type TradeAggregate,
-  type TradeStatus,
-  type TradeSummary,
   formatPrice,
-  TRADE_TYPE_LABELS,
-  TRADE_TYPES,
-  type TradeType,
+  type InstrumentRow,
   type PublishMode,
-  TRADE_CATEGORIES,
+  STATUS_LABELS,
   TRADE_CATEGORY_LABELS,
+  TRADE_STATUSES,
+  TRADE_TYPE_LABELS,
+  type TradeAggregate,
   type TradeCategory,
   tradeName,
+  type TradeStatus,
+  type TradeSummary,
+  type TradeType,
 } from '@signaldesk/domain';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, Archive, Plus, Search } from 'lucide-react';
-import { toast } from 'sonner';
+import { clsx } from 'clsx';
+import { Activity, Archive, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
-import { ActivateButton } from '@/components/admin/quick-activate';
+import { Suspense, useState } from 'react';
+import { toast } from 'sonner';
+import { ActivateButton, AwaitingActions } from '@/components/admin/quick-activate';
 import { canRemove, RemoveTradesDialog, useRestoreTrades } from '@/components/admin/remove-trades';
+import { FilterChip } from '@/components/filter-chip';
+import { InstrumentPicker } from '@/components/instrument-picker';
 import { NetRoi } from '@/components/returns';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
-import { PositionalBadge, TradeTypeBadge, TrialBadge } from '@/components/trade-extras';
+import {
+  CategoryFilter,
+  PositionalBadge,
+  TradeTypeBadge,
+  TradeTypeFilter,
+  TrialBadge,
+} from '@/components/trade-extras';
 import {
   Badge,
   Button,
   buttonClass,
   Card,
+  Dialog,
   EmptyState,
   ErrorState,
   Field,
@@ -39,46 +48,242 @@ import {
   Loading,
   PageHeader,
   Pagination,
+  Segmented,
   Select,
 } from '@/components/ui';
 import { api, queryString } from '@/lib/api';
 import { formatDateTime, signedPoints } from '@/lib/format';
+import { useMediaQuery } from '@/lib/media';
 import { useMe } from '@/lib/session';
+import { useUrlFilters } from '@/lib/url-filters';
+
+type Row = TradeSummary & { aggregate: TradeAggregate | null; archivedAt: string | null; removedAt: string | null };
 
 interface Result {
-  trades: (TradeSummary & { aggregate: TradeAggregate | null; archivedAt: string | null; removedAt: string | null })[];
+  trades: Row[];
   total: number;
   page: number;
   pageSize: number;
 }
 
-export default function AdminTradesPage() {
-  const [q, setQ] = useState('');
-  const [status, setStatus] = useState<TradeStatus | 'LIVE' | ''>('LIVE');
-  const [symbol, setSymbol] = useState('');
-  const [tradeType, setTradeType] = useState<TradeType | ''>('');
-  const [category, setCategory] = useState<TradeCategory | ''>('');
-  const [mode, setMode] = useState<PublishMode | 'ANY'>('ANY');
-  const [page, setPage] = useState(1);
-  const [archived, setArchived] = useState<'ANY' | 'ARCHIVED' | 'NOT_ARCHIVED'>('ANY');
-  const [removed, setRemoved] = useState<'ANY' | 'REMOVED' | 'NOT_REMOVED'>('ANY');
+type StateFilter = TradeStatus | 'LIVE' | 'ALL';
+type Mode = PublishMode | 'ANY';
+type ArchiveFilter = 'ANY' | 'ARCHIVED' | 'NOT_ARCHIVED';
+type ScreensFilter = 'ANY' | 'REMOVED' | 'NOT_REMOVED';
+
+/** What the list shows on arrival: everything live now. Kept in the address when changed. */
+const INITIAL = {
+  q: '',
+  symbol: '',
+  status: 'LIVE' as StateFilter,
+  tradeType: '' as TradeType | '',
+  category: '' as TradeCategory | '',
+  mode: 'ANY' as Mode,
+  archived: 'ANY' as ArchiveFilter,
+  removed: 'ANY' as ScreensFilter,
+  page: '1',
+};
+const EVERYTHING = { ...INITIAL, status: 'ALL' as StateFilter };
+
+const MODE_LABELS: Record<PublishMode, string> = { LIVE: 'Live only', TRIAL: 'Trials only' };
+const ARCHIVE_LABELS: Record<Exclude<ArchiveFilter, 'ANY'>, string> = {
+  ARCHIVED: 'Archived',
+  NOT_ARCHIVED: 'Not archived',
+};
+const SCREENS_LABELS: Record<Exclude<ScreensFilter, 'ANY'>, string> = {
+  REMOVED: 'Removed from screens',
+  NOT_REMOVED: 'Shown on screens',
+};
+
+function entryText(t: Row): string {
+  return t.entryType === 'RANGE'
+    ? `${formatPrice(t, t.entryLow)} – ${formatPrice(t, t.entryHigh)}`
+    : formatPrice(t, t.entryLow);
+}
+
+function Result({ trade }: { trade: Row }) {
+  return (
+    <span className="flex flex-col gap-0.5">
+      {trade.aggregate?.weightedPoints ? (
+        signedPoints(trade.aggregate.weightedPoints)
+      ) : (
+        <span className="text-muted">n/a</span>
+      )}
+      <NetRoi returns={trade.returns} className="text-xs" />
+    </span>
+  );
+}
+
+function Marks({ trade }: { trade: Row }) {
+  return (
+    <>
+      {trade.archivedAt && <Badge>Archived</Badge>}
+      {trade.removedAt && <Badge tone="stop">Removed from screens</Badge>}
+    </>
+  );
+}
+
+interface RowProps {
+  trade: Row;
+  selected: boolean;
+  onSelect: (on: boolean) => void;
+}
+
+/** On a phone or tablet, one card per trade: the whole card opens it; selecting and activating sit above. */
+function TradeCard({ trade: t, selected, onSelect }: RowProps) {
+  const awaiting = t.status === 'PUBLISHED' && !t.archivedAt && !t.removedAt;
+  return (
+    <li
+      className={clsx(
+        'relative rounded-xl border bg-surface p-3 transition-colors hover:border-line-strong',
+        selected ? 'border-text/40' : 'border-line',
+      )}
+    >
+      <div className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          className="relative z-10 mt-0.5 size-5 shrink-0"
+          aria-label={`Select ${t.ref}`}
+          checked={selected}
+          onChange={(e) => onSelect(e.target.checked)}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <DirectionBadge direction={t.direction} />
+            <Link
+              href={`/admin/trades/${t.id}`}
+              className="min-w-0 font-semibold [overflow-wrap:anywhere] after:absolute after:inset-0 after:rounded-xl after:content-['']"
+            >
+              {tradeName(t)}
+            </Link>
+            <span className="num shrink-0 text-xs text-subtle">{t.ref}</span>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <StatusBadge status={t.status} />
+            <TradeTypeBadge type={t.tradeType} />
+            <PositionalBadge category={t.category} />
+            <TrialBadge trial={t.publishMode === 'TRIAL'} />
+            <Marks trade={t} />
+          </div>
+        </div>
+      </div>
+      <dl className="mt-2.5 grid grid-cols-3 gap-2 border-t border-line pt-2.5 text-[13px]">
+        <div className="min-w-0">
+          <dt className="text-[11px] text-muted">Entry</dt>
+          <dd className="num break-words">{entryText(t)}</dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="text-[11px] text-muted">Stop-loss</dt>
+          <dd className="num text-stop">
+            {t.stopLoss === null ? <span className="text-subtle">—</span> : formatPrice(t, t.stopLoss)}
+          </dd>
+        </div>
+        <div className="min-w-0 text-right">
+          <dt className="text-[11px] text-muted">Result</dt>
+          <dd className="num [&>span]:items-end">
+            <Result trade={t} />
+          </dd>
+        </div>
+      </dl>
+      <p className="mt-2 text-xs text-subtle">
+        Published <time dateTime={t.publishedAt}>{formatDateTime(t.publishedAt)}</time>
+      </p>
+      {awaiting && (
+        <div className="relative z-10 mt-2.5">
+          <AwaitingActions trade={t} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** On a wide screen, one table row per trade. */
+function TradeTableRow({ trade: t, selected, onSelect }: RowProps) {
+  return (
+    <tr className="border-t border-line transition-colors hover:bg-neutral-soft">
+      <td className="px-4 py-2.5">
+        <input
+          type="checkbox"
+          className="size-5"
+          aria-label={`Select ${t.ref}`}
+          checked={selected}
+          onChange={(e) => onSelect(e.target.checked)}
+        />
+      </td>
+      <td className="px-4 py-2.5">
+        <Link href={`/admin/trades/${t.id}`} className="rounded font-semibold underline-offset-2 hover:underline">
+          {tradeName(t)}
+        </Link>
+        <span className="num block text-xs text-subtle">{t.ref}</span>
+      </td>
+      <td className="px-4 py-2.5">
+        <span className="flex flex-wrap items-center gap-1.5">
+          <DirectionBadge direction={t.direction} />
+          <TradeTypeBadge type={t.tradeType} />
+          <PositionalBadge category={t.category} />
+          <TrialBadge trial={t.publishMode === 'TRIAL'} />
+        </span>
+      </td>
+      <td className="px-4 py-2.5">
+        <span className="flex flex-wrap items-center gap-1.5">
+          <StatusBadge status={t.status} />
+          <Marks trade={t} />
+        </span>
+        {t.status === 'PUBLISHED' && !t.archivedAt && !t.removedAt && (
+          <ActivateButton trade={t} className="mt-1.5 flex" />
+        )}
+      </td>
+      <td className="num px-4 py-2.5">{entryText(t)}</td>
+      <td className="num px-4 py-2.5 text-stop">
+        {t.stopLoss === null ? <span className="text-subtle">—</span> : formatPrice(t, t.stopLoss)}
+      </td>
+      <td className="num px-4 py-2.5">
+        <Result trade={t} />
+      </td>
+      <td className="px-4 py-2.5 text-[13px] text-muted">{formatDateTime(t.publishedAt)}</td>
+    </tr>
+  );
+}
+
+function AdminTradesPage() {
+  const [filters, setFilters] = useUrlFilters(INITIAL);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [removing, setRemoving] = useState(false);
+  const wide = useMediaQuery('(min-width: 1024px)');
   const master = useMe().data?.isMasterAdmin === true;
   const client = useQueryClient();
+  const { q, symbol, status, tradeType, category, mode, archived, removed } = filters;
+  const page = Number(filters.page) || 1;
+  /** Any change of filter starts again from page 1, with nothing selected. */
+  const update = (patch: Partial<typeof INITIAL>) => {
+    setFilters({ ...patch, page: '1' });
+    setSelected(new Set());
+  };
   const instruments = useQuery({
     queryKey: ['admin', 'instruments'],
-    queryFn: () => api.get<{ instruments: { id: string; symbol: string }[] }>('/admin/instruments'),
+    queryFn: () => api.get<{ instruments: InstrumentRow[] }>('/admin/instruments'),
   });
   const trades = useQuery({
     queryKey: ['admin', 'trades', q, status, symbol, tradeType, category, mode, page, archived, removed],
     queryFn: () =>
       api.get<Result>(
-        `/admin/trades${queryString({ q, symbol, tradeType, category, mode, page, pageSize: 25, archived, removed, live: status === 'LIVE' ? 'true' : undefined, status: status === 'LIVE' ? undefined : status })}`,
+        `/admin/trades${queryString({
+          q,
+          symbol,
+          tradeType,
+          category,
+          mode,
+          page,
+          pageSize: 25,
+          archived,
+          removed,
+          live: status === 'LIVE' ? 'true' : undefined,
+          status: status === 'LIVE' || status === 'ALL' ? undefined : status,
+        })}`,
       ),
     placeholderData: keepPreviousData,
   });
-  const filtered = Boolean(q || symbol || tradeType || category || mode !== 'ANY' || status !== '');
   const done = (message: string) => {
     toast.success(message);
     setSelected(new Set());
@@ -120,6 +325,32 @@ export default function AdminTradesPage() {
   const allRemovable = master && chosen.length > 0 && chosen.every(canRemove);
   const allRemoved = master && chosen.length > 0 && chosen.every((t) => t.removedAt);
   const putBack = useRestoreTrades(() => setSelected(new Set()));
+  const select = (id: string) => (on: boolean) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  // Everything except the search and the instrument lives in the sheet; what is on shows as a chip.
+  const chips: { label: string; clear: Partial<typeof INITIAL> }[] = [];
+  if (status === 'LIVE') chips.push({ label: 'Live now', clear: { status: 'ALL' } });
+  else if (status !== 'ALL') chips.push({ label: STATUS_LABELS[status], clear: { status: 'ALL' } });
+  if (mode !== 'ANY') chips.push({ label: MODE_LABELS[mode], clear: { mode: 'ANY' } });
+  if (category) chips.push({ label: TRADE_CATEGORY_LABELS[category], clear: { category: '' } });
+  if (tradeType) chips.push({ label: TRADE_TYPE_LABELS[tradeType], clear: { tradeType: '' } });
+  if (archived !== 'ANY') chips.push({ label: ARCHIVE_LABELS[archived], clear: { archived: 'ANY' } });
+  if (removed !== 'ANY') chips.push({ label: SCREENS_LABELS[removed], clear: { removed: 'ANY' } });
+  const atDefaults =
+    status === INITIAL.status &&
+    mode === INITIAL.mode &&
+    !category &&
+    !tradeType &&
+    archived === INITIAL.archived &&
+    removed === INITIAL.removed;
+  const showingEverything = !q && !symbol && chips.length === 0;
+
   return (
     <>
       <PageHeader
@@ -130,165 +361,154 @@ export default function AdminTradesPage() {
           </Link>
         }
       />
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-[2fr_repeat(7,minmax(0,1fr))]">
-        <Field label="Search" className="col-span-2 sm:col-span-4 xl:col-span-1">
-          {(c) => (
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-subtle"
-                aria-hidden
-              />
-              <Input
-                {...c}
-                type="search"
-                className="pl-9"
-                placeholder="T-0042, instrument, commentary"
-                value={q}
-                onChange={(e) => {
-                  setQ(e.target.value);
-                  setPage(1);
-                }}
-              />
-            </div>
-          )}
-        </Field>
-        <Field label="Type">
-          {(c) => (
-            <Select
-              {...c}
-              value={tradeType}
-              onChange={(e) => {
-                setTradeType(e.target.value as TradeType | '');
-                setPage(1);
-              }}
-            >
-              <option value="">All types</option>
-              {TRADE_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {TRADE_TYPE_LABELS[t]}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <Field label="Kind">
-          {(c) => (
-            <Select
-              {...c}
-              value={category}
-              onChange={(e) => {
-                setCategory(e.target.value as TradeCategory | '');
-                setPage(1);
-              }}
-            >
-              <option value="">Regular and positional</option>
-              {TRADE_CATEGORIES.map((k) => (
-                <option key={k} value={k}>
-                  {TRADE_CATEGORY_LABELS[k]}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <Field label="Mode">
-          {(c) => (
-            <Select
-              {...c}
-              value={mode}
-              onChange={(e) => {
-                setMode(e.target.value as PublishMode | 'ANY');
-                setPage(1);
-                setSelected(new Set());
-              }}
-            >
-              <option value="ANY">Live and trial</option>
-              <option value="LIVE">Live only</option>
-              <option value="TRIAL">Trials only</option>
-            </Select>
-          )}
-        </Field>
-        <Field label="State">
-          {(c) => (
-            <Select
-              {...c}
-              value={status}
-              onChange={(e) => {
-                setStatus(e.target.value as TradeStatus | 'LIVE' | '');
-                setPage(1);
-              }}
-            >
-              <option value="LIVE">Live now</option>
-              <option value="">All</option>
-              {TRADE_STATUSES.filter((s) => s !== 'DRAFT').map((s) => (
-                <option key={s} value={s}>
-                  {STATUS_LABELS[s]}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <Field label="Instrument">
-          {(c) => (
-            <Select
-              {...c}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-[1_1_16rem]">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-subtle"
+            aria-hidden
+          />
+          <Input
+            aria-label="Search"
+            className="pl-9"
+            type="search"
+            placeholder="T-0042, instrument, commentary"
+            value={q}
+            onChange={(e) => update({ q: e.target.value })}
+          />
+        </div>
+        <div className="flex flex-1 basis-auto gap-2 sm:flex-none">
+          <div className="min-w-0 flex-1 [&>div>button]:w-full sm:[&>div>button]:w-auto">
+            <InstrumentPicker
               value={symbol}
-              onChange={(e) => {
-                setSymbol(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">All</option>
-              {instruments.data?.instruments.map((i) => (
-                <option key={i.id}>{i.symbol}</option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <Field label="Archive">
-          {(c) => (
-            <Select
-              {...c}
-              value={archived}
-              onChange={(e) => {
-                setArchived(e.target.value as typeof archived);
-                setPage(1);
-                setSelected(new Set());
-              }}
-            >
-              <option value="ANY">Archived or not</option>
-              <option value="NOT_ARCHIVED">Not archived</option>
-              <option value="ARCHIVED">Archived</option>
-            </Select>
-          )}
-        </Field>
-        <Field label="Subscriber screens">
-          {(c) => (
-            <Select
-              {...c}
-              value={removed}
-              onChange={(e) => {
-                setRemoved(e.target.value as typeof removed);
-                setPage(1);
-                setSelected(new Set());
-              }}
-            >
-              <option value="ANY">Shown or removed</option>
-              <option value="NOT_REMOVED">Shown</option>
-              <option value="REMOVED">Removed</option>
-            </Select>
-          )}
-        </Field>
-      </div>
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-        <Archive className="size-4 text-muted" aria-hidden />
-        <span className="text-muted">Archive finished trades older than</span>
-        {[30, 90, 365].map((days) => (
-          <Button key={days} size="sm" onClick={() => void archiveOlder(days)}>
-            {days === 365 ? '1 year' : `${days} days`}
+              onChange={(value) => update({ symbol: value })}
+              instruments={(instruments.data?.instruments ?? []).map((i) => ({
+                symbol: i.symbol,
+                displayName: i.displayName,
+                exchange: i.exchange,
+                archived: Boolean(i.archivedAt),
+              }))}
+            />
+          </div>
+          <Button onClick={() => setSheetOpen(true)} aria-haspopup="dialog" className="shrink-0">
+            <SlidersHorizontal className="size-4" aria-hidden />
+            Filters
+            {chips.length > 0 && (
+              <span className="num grid size-5 place-items-center rounded-full bg-text text-[11px] font-bold text-bg">
+                {chips.length}
+              </span>
+            )}
           </Button>
-        ))}
-        <span className="text-xs text-subtle">Published trades are never deleted; archived ones stay in History.</span>
+        </div>
       </div>
+      {chips.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5" aria-label="Filters on">
+          {chips.map((chip) => (
+            <FilterChip key={chip.label} onRemove={() => update(chip.clear)}>
+              {chip.label}
+            </FilterChip>
+          ))}
+        </div>
+      )}
+
+      <Dialog
+        open={sheetOpen}
+        onOpenChange={setSheetOpen}
+        title="Filters"
+        sheet
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              disabled={atDefaults}
+              onClick={() =>
+                update({
+                  status: INITIAL.status,
+                  mode: INITIAL.mode,
+                  category: '',
+                  tradeType: '',
+                  archived: INITIAL.archived,
+                  removed: INITIAL.removed,
+                })
+              }
+            >
+              Reset
+            </Button>
+            <Button variant="primary" className="flex-1" onClick={() => setSheetOpen(false)}>
+              {trades.data ? `Show ${trades.data.total} trade${trades.data.total === 1 ? '' : 's'}` : 'Done'}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <Field label="State">
+            {(c) => (
+              <Select {...c} value={status} onChange={(e) => update({ status: e.target.value as StateFilter })}>
+                <option value="LIVE">Live now</option>
+                <option value="ALL">All</option>
+                {TRADE_STATUSES.filter((s) => s !== 'DRAFT').map((s) => (
+                  <option key={s} value={s}>
+                    {STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <div>
+            <p className="mb-1.5 text-[13px] font-medium text-muted" aria-hidden>
+              Mode
+            </p>
+            <Segmented<Mode>
+              label="Mode"
+              value={mode}
+              onChange={(value) => update({ mode: value })}
+              options={[
+                { value: 'ANY', label: 'All' },
+                { value: 'LIVE', label: 'Live only' },
+                { value: 'TRIAL', label: 'Trials only' },
+              ]}
+            />
+          </div>
+          <div>
+            <p className="mb-1.5 text-[13px] font-medium text-muted">Kind</p>
+            <CategoryFilter value={category || null} onChange={(v) => update({ category: v ?? '' })} />
+          </div>
+          <div>
+            <p className="mb-1.5 text-[13px] font-medium text-muted">Type</p>
+            <TradeTypeFilter value={tradeType || null} onChange={(v) => update({ tradeType: v ?? '' })} />
+          </div>
+          <div>
+            <p className="mb-1.5 text-[13px] font-medium text-muted" aria-hidden>
+              Archive
+            </p>
+            <Segmented<ArchiveFilter>
+              label="Archive"
+              value={archived}
+              onChange={(value) => update({ archived: value })}
+              options={[
+                { value: 'ANY', label: 'Any' },
+                { value: 'NOT_ARCHIVED', label: 'Not archived' },
+                { value: 'ARCHIVED', label: 'Archived' },
+              ]}
+            />
+          </div>
+          <div>
+            <p className="mb-1.5 text-[13px] font-medium text-muted" aria-hidden>
+              Subscriber screens
+            </p>
+            <Segmented<ScreensFilter>
+              label="Subscriber screens"
+              value={removed}
+              onChange={(value) => update({ removed: value })}
+              options={[
+                { value: 'ANY', label: 'Any' },
+                { value: 'NOT_REMOVED', label: 'Shown' },
+                { value: 'REMOVED', label: 'Removed' },
+              ]}
+            />
+          </div>
+        </div>
+      </Dialog>
+
       {chosen.length > 0 && (
         <div
           className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2"
@@ -334,120 +554,82 @@ export default function AdminTradesPage() {
       )}
       {trades.isPending && <Loading rows={5} label="Loading trades" />}
       {trades.isError && <ErrorState error={trades.error} onRetry={() => void trades.refetch()} />}
-      {trades.isSuccess && trades.data.trades.length === 0 && (
+      {trades.isSuccess && rows.length === 0 && (
         <EmptyState
           icon={<Activity className="size-5" aria-hidden />}
-          title={status === 'LIVE' && !q && !symbol ? 'Nothing is live right now' : 'No trades match'}
-          action={
-            filtered ? (
-              <Button
-                onClick={() => {
-                  setQ('');
-                  setSymbol('');
-                  setStatus('');
-                }}
-              >
-                Show all trades
-              </Button>
-            ) : undefined
+          title={
+            status === 'LIVE' && !q && !symbol && chips.length === 1 ? 'Nothing is live right now' : 'No trades match'
           }
+          action={showingEverything ? undefined : <Button onClick={() => update(EVERYTHING)}>Show all trades</Button>}
         />
       )}
-      {trades.isSuccess && trades.data.trades.length > 0 && (
-        <>
-          <Card className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <caption className="sr-only">Trades</caption>
-              <thead className="text-xs text-muted">
-                <tr>
-                  <th scope="col" className="w-10 px-4 py-2.5">
-                    <span className="sr-only">Select</span>
-                  </th>
-                  {['Trade', 'Direction', 'State', 'Entry', 'Stop-loss', 'Result', 'Published'].map((h) => (
-                    <th key={h} scope="col" className="px-4 py-2.5 font-medium">
-                      {h}
+      {trades.isSuccess && rows.length > 0 && (
+        <div className={clsx(trades.isPlaceholderData && 'opacity-60 transition-opacity')}>
+          {wide ? (
+            <Card className="overflow-x-auto">
+              <table className="w-full min-w-[720px] text-left text-sm">
+                <caption className="sr-only">Trades</caption>
+                <thead className="text-xs text-muted">
+                  <tr>
+                    <th scope="col" className="w-10 px-4 py-2.5">
+                      <span className="sr-only">Select</span>
                     </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {trades.data.trades.map((t) => (
-                  <tr key={t.id} className="border-t border-line transition-colors hover:bg-neutral-soft">
-                    <td className="px-4 py-2.5">
-                      <input
-                        type="checkbox"
-                        className="size-5"
-                        aria-label={`Select ${t.ref}`}
-                        checked={selected.has(t.id)}
-                        onChange={(e) =>
-                          setSelected((s) => {
-                            const next = new Set(s);
-                            if (e.target.checked) next.add(t.id);
-                            else next.delete(t.id);
-                            return next;
-                          })
-                        }
-                      />
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <Link
-                        href={`/admin/trades/${t.id}`}
-                        className="rounded font-semibold underline-offset-2 hover:underline"
-                      >
-                        {tradeName(t)}
-                      </Link>
-                      <span className="num ml-2 text-xs text-subtle">{t.ref}</span>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <span className="flex items-center gap-1.5">
-                        <DirectionBadge direction={t.direction} />
-                        <TradeTypeBadge type={t.tradeType} />
-                        <PositionalBadge category={t.category} />
-                        <TrialBadge trial={t.publishMode === 'TRIAL'} />
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <StatusBadge status={t.status} /> {t.archivedAt && <Badge>Archived</Badge>}{' '}
-                      {t.removedAt && <Badge tone="stop">Removed from screens</Badge>}
-                      {t.status === 'PUBLISHED' && !t.archivedAt && !t.removedAt && (
-                        <ActivateButton trade={t} className="mt-1.5 flex" />
-                      )}
-                    </td>
-                    <td className="num px-4 py-2.5">
-                      {t.entryType === 'RANGE'
-                        ? `${formatPrice(t, t.entryLow)} – ${formatPrice(t, t.entryHigh)}`
-                        : formatPrice(t, t.entryLow)}
-                    </td>
-                    <td className="num px-4 py-2.5 text-stop">
-                      {t.stopLoss === null ? <span className="text-subtle">—</span> : formatPrice(t, t.stopLoss)}
-                    </td>
-                    <td className="num px-4 py-2.5">
-                      <span className="flex flex-col gap-0.5">
-                        {t.aggregate?.weightedPoints ? (
-                          signedPoints(t.aggregate.weightedPoints)
-                        ) : (
-                          <span className="text-muted">n/a</span>
-                        )}
-                        <NetRoi returns={t.returns} className="text-xs" />
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-[13px] text-muted">{formatDateTime(t.publishedAt)}</td>
+                    {['Trade', 'Direction', 'State', 'Entry', 'Stop-loss', 'Result', 'Published'].map((h) => (
+                      <th key={h} scope="col" className="px-4 py-2.5 font-medium">
+                        {h}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </Card>
+                </thead>
+                <tbody>
+                  {rows.map((t) => (
+                    <TradeTableRow key={t.id} trade={t} selected={selected.has(t.id)} onSelect={select(t.id)} />
+                  ))}
+                </tbody>
+              </table>
+            </Card>
+          ) : (
+            <ul className="grid grid-cols-1 gap-2 md:grid-cols-2" aria-label="Trades">
+              {rows.map((t) => (
+                <TradeCard key={t.id} trade={t} selected={selected.has(t.id)} onSelect={select(t.id)} />
+              ))}
+            </ul>
+          )}
           <Pagination
             page={trades.data.page}
             pageSize={trades.data.pageSize}
             total={trades.data.total}
-            onChange={setPage}
+            onChange={(p) => setFilters({ page: String(p) })}
           />
-        </>
+        </div>
       )}
+      <section aria-labelledby="archive-old" className="mt-6 rounded-xl border border-line px-4 py-3 text-sm sm:px-5">
+        <h2 id="archive-old" className="flex items-center gap-2 font-semibold">
+          <Archive className="size-4 text-muted" aria-hidden /> Archive old trades
+        </h2>
+        <p className="mt-0.5 text-[13px] text-muted">
+          Finished trades older than this leave the Signals list. Published trades are never deleted; archived ones stay
+          in History.
+        </p>
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          {[30, 90, 365].map((days) => (
+            <Button key={days} size="sm" onClick={() => void archiveOlder(days)}>
+              {days === 365 ? 'Older than 1 year' : `Older than ${days} days`}
+            </Button>
+          ))}
+        </div>
+      </section>
       {removing && (
         <RemoveTradesDialog trades={chosen} onClose={() => setRemoving(false)} onDone={() => setSelected(new Set())} />
       )}
     </>
+  );
+}
+
+export default function AdminTradesRoute() {
+  return (
+    <Suspense fallback={<Loading rows={5} label="Loading trades" />}>
+      <AdminTradesPage />
+    </Suspense>
   );
 }

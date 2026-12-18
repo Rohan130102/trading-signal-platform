@@ -2,7 +2,6 @@
 
 import {
   formatPrice,
-  formatRoi,
   type PublicOutcome,
   type TradeStatus,
   TRADE_CATEGORY_LABELS,
@@ -16,12 +15,13 @@ import {
 } from '@signaldesk/domain';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
-import { ArrowRight, Eraser, History as HistoryIcon, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowRight, Eraser, History as HistoryIcon, Search, SlidersHorizontal } from 'lucide-react';
 import Link from 'next/link';
 import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
 import { InstrumentPicker } from '@/components/instrument-picker';
-import { roiTone } from '@/components/returns';
+import { RoiHeadline } from '@/components/returns';
+import { FilterChip } from '@/components/filter-chip';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
 import { CategoryFilter, PositionalBadge, TradeTypeBadge, TradeTypeFilter } from '@/components/trade-extras';
 import {
@@ -94,7 +94,6 @@ function PriceLine({ trade }: { trade: HistoryTrade }) {
 
 function HistoryRow({ trade }: { trade: HistoryTrade }) {
   const roi = trade.outcome?.returns?.netRoiPct ?? null;
-  const tone = roiTone(roi);
   return (
     <Link
       href={`/app/trades/${trade.id}`}
@@ -123,37 +122,9 @@ function HistoryRow({ trade }: { trade: HistoryTrade }) {
             <time dateTime={trade.publishedAt}>{formatDateTime(trade.publishedAt)}</time>
           </p>
         </div>
-        {roi && (
-          <p className="shrink-0 text-right" data-testid="net-roi">
-            <span
-              className={clsx(
-                'num block text-[17px] font-semibold leading-tight',
-                tone === 'success' && 'text-success',
-                tone === 'stop' && 'text-stop',
-              )}
-            >
-              {formatRoi(roi)}
-            </span>
-            <span className="block text-[11px] text-muted">net ROI</span>
-          </p>
-        )}
+        <RoiHeadline value={roi} />
       </div>
     </Link>
-  );
-}
-
-/** A filter that is on, with a way to take it off. */
-function Chip({ children, onRemove }: { children: string; onRemove: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onRemove}
-      aria-label={`Remove filter: ${children}`}
-      className="inline-flex min-h-8 items-center gap-1 rounded-full border border-line-strong bg-raised pl-3 pr-2 text-[13px] font-medium hover:border-text/50"
-    >
-      {children}
-      <X className="size-3.5 text-muted" aria-hidden />
-    </button>
   );
 }
 
@@ -267,11 +238,11 @@ function HistoryPage() {
       </div>
       {(chips.length > 0 || cleared) && (
         <div className="mb-3 flex flex-wrap items-center gap-1.5" aria-label="Filters on">
-          {cleared && <Chip onRemove={() => update({ view: '' })}>Cleared or hidden</Chip>}
+          {cleared && <FilterChip onRemove={() => update({ view: '' })}>Cleared or hidden</FilterChip>}
           {chips.map((chip) => (
-            <Chip key={chip.label} onRemove={() => update(chip.clear)}>
+            <FilterChip key={chip.label} onRemove={() => update(chip.clear)}>
               {chip.label}
-            </Chip>
+            </FilterChip>
           ))}
         </div>
       )}
