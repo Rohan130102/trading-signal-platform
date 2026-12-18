@@ -9,10 +9,11 @@ import {
   type FinancialTerms,
   formatExpiry,
   formatRoi,
-  monthlyAverageReturn,
+  monthlyReturns,
   optionStrategyLabel,
   type ReturnsInput,
   summarizeReturns,
+  weeklyReturns,
   toDec,
   validateFinancialConfig,
   validateOptionContract,
@@ -383,20 +384,65 @@ describe('summaries never add percentages into a portfolio return', () => {
     expect(s.breakeven).toBe(0);
     // (56.1 - 79.9 + 48) / 3
     expect(pct(s.averageNetRoiPct)).toBe('8.07');
+    // 56.1 - 79.9 + 48, added up and never compounded; T-4 has no terms, so it adds nothing.
+    expect(s.totalNetRoiPct).toBe('24.2');
     expect(pct(s.averageProfitPct)).toBe('52.05');
     expect(pct(s.averageLossPct)).toBe('-79.90');
     expect(s.best).toEqual({ ref: 'T-1', symbol: 'BTC/USD', netRoiPct: '56.1' });
     expect(s.worst).toEqual({ ref: 'T-2', symbol: 'BTC/USD', netRoiPct: '-79.9' });
   });
-  it('groups by instrument and by month', () => {
+  it("groups by instrument and by month, with each month's total and the running total", () => {
     expect(averageReturnBy(trades, (x) => x.symbol)).toEqual([
       { key: 'BTC/USD', trades: 2, averageNetRoiPct: '-11.9' },
       { key: 'GOLD', trades: 1, averageNetRoiPct: '48' },
     ]);
-    expect(monthlyAverageReturn(trades, 'Asia/Kolkata')).toEqual([
-      { month: '2026-11', trades: 1, averageNetRoiPct: '48' },
-      { month: '2026-12', trades: 2, averageNetRoiPct: '-11.9' },
+    expect(monthlyReturns(trades, 'Asia/Kolkata')).toEqual([
+      { month: '2026-11', trades: 1, averageNetRoiPct: '48', totalNetRoiPct: '48', runningTotalNetRoiPct: '48' },
+      {
+        month: '2026-12',
+        trades: 2,
+        averageNetRoiPct: '-11.9',
+        totalNetRoiPct: '-23.8',
+        runningTotalNetRoiPct: '24.2',
+      },
     ]);
+  });
+  it("groups by calendar week, Monday to Sunday in the desk's time zone, leaving out weeks without a return", () => {
+    const weekly = [
+      // Sunday 6 Dec 2026, 23:00 in India: the week of Monday 30 Nov.
+      t('W-1', 'BTC/USD', computeTradeReturns(closed(BTC, 'BUY', '50000', '50200')), '2026-12-06T17:30:00Z'),
+      // Monday 7 Dec 2026, 00:30 in India but still Sunday in UTC: the desk's calendar decides the week.
+      t('W-2', 'BTC/USD', computeTradeReturns(closed(BTC, 'SELL', '50000', '50200')), '2026-12-06T19:00:00Z'),
+      t('W-3', 'GOLD', computeTradeReturns(closed(GOLD, 'BUY', '2000', '2010')), '2026-12-09T10:00:00Z'),
+      // Two weeks later, with a week between that had no trade.
+      t('W-4', 'BTC/USD', computeTradeReturns(closed(BTC, 'BUY', '50000', '50000')), '2026-12-21T10:00:00Z'),
+      // No terms: counted nowhere here, never as zero.
+      t('W-5', 'XAUT/USD', computeTradeReturns(closed(null, 'BUY', '4000', '4010')), '2026-12-15T10:00:00Z'),
+    ];
+    expect(weeklyReturns(weekly, 'Asia/Kolkata')).toEqual([
+      {
+        week: '2026-11-30',
+        trades: 1,
+        averageNetRoiPct: '56.1',
+        totalNetRoiPct: '56.1',
+        runningTotalNetRoiPct: '56.1',
+      },
+      {
+        week: '2026-12-07',
+        trades: 2,
+        averageNetRoiPct: '-15.95',
+        totalNetRoiPct: '-31.9',
+        runningTotalNetRoiPct: '24.2',
+      },
+      {
+        week: '2026-12-21',
+        trades: 1,
+        averageNetRoiPct: '-11.9',
+        totalNetRoiPct: '-11.9',
+        runningTotalNetRoiPct: '12.3',
+      },
+    ]);
+    expect(summarizeReturns(weekly).totalNetRoiPct).toBe('12.3');
   });
   it('formats with a sign and two decimals', () => {
     expect(formatRoi('56.1')).toBe('+56.10%');

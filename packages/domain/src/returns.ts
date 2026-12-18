@@ -638,7 +638,11 @@ export interface ReturnsTrade {
   returns: TradeReturns | null;
 }
 
-/** Averages of net returns per trade. Never a portfolio return: individual percentages are not added up. */
+/**
+ * Net returns of a set of trades: averages per trade, and a total that adds each trade's return up as if the same
+ * margin went into every trade. Never compounded: one trade's result is never reinvested in the next, and a loss
+ * beyond -100% would wipe a compounded balance out.
+ */
 export interface ReturnsSummary {
   /** Finished trades with a result. */
   measured: number;
@@ -648,14 +652,17 @@ export interface ReturnsSummary {
   lossMaking: number;
   breakeven: number;
   averageNetRoiPct: DecimalString | null;
+  /** Every net return in the set added up: the same margin in each trade, not compounded. */
+  totalNetRoiPct: DecimalString | null;
   averageProfitPct: DecimalString | null;
   averageLossPct: DecimalString | null;
   best: { ref: string | null; symbol: string; netRoiPct: DecimalString } | null;
   worst: { ref: string | null; symbol: string; netRoiPct: DecimalString } | null;
 }
 
-const average = (values: Dec[]) =>
-  values.length === 0 ? null : exact(values.reduce((s, v) => s.plus(v), new Dec(0)).dividedBy(values.length));
+const sumOf = (values: Dec[]) => values.reduce((s, v) => s.plus(v), new Dec(0));
+const average = (values: Dec[]) => (values.length === 0 ? null : exact(sumOf(values).dividedBy(values.length)));
+const total = (values: Dec[]) => (values.length === 0 ? null : exact(sumOf(values)));
 
 /**
  * One summary for any set of finished trades. A trade without a net return is counted in `measured` and nowhere
@@ -685,6 +692,7 @@ export function summarizeReturns(trades: readonly ReturnsTrade[]): ReturnsSummar
     lossMaking: losses.length,
     breakeven: values.length - profits.length - losses.length,
     averageNetRoiPct: average(values),
+    totalNetRoiPct: total(values),
     averageProfitPct: average(profits),
     averageLossPct: average(losses),
     best,
@@ -710,18 +718,50 @@ export function averageReturnBy(
   }));
 }
 
-/** Average net return per calendar month (by the desk's time zone), oldest first. Months without trades are skipped. */
-export function monthlyAverageReturn(
-  trades: readonly ReturnsTrade[],
-  tz: string,
-): { month: string; trades: number; averageNetRoiPct: DecimalString }[] {
-  const months = new Map<string, Dec[]>();
+export type ReturnsPeriod = 'month' | 'week';
+
+/** The net returns of the trades that closed in one calendar month or week. */
+export interface PeriodReturns {
+  trades: number;
+  averageNetRoiPct: DecimalString;
+  /** The period's net returns added up: the same margin in each trade, not compounded. */
+  totalNetRoiPct: DecimalString;
+  /** This period's total plus every earlier period's in the same view. */
+  runningTotalNetRoiPct: DecimalString;
+}
+
+/**
+ * Net returns per calendar month or week (weeks start on Monday) in the desk's time zone, oldest first, by when each
+ * trade closed. Periods without a trade with a net return are left out, never shown as a zero return.
+ */
+function returnsByPeriod(trades: readonly ReturnsTrade[], tz: string, unit: ReturnsPeriod) {
+  const periods = new Map<string, Dec[]>();
   for (const t of trades) {
     if (t.returns?.netRoiPct == null || !t.finishedAt) continue;
-    const month = DateTime.fromISO(t.finishedAt).setZone(tz).toFormat('yyyy-MM');
-    months.set(month, [...(months.get(month) ?? []), toDec(t.returns.netRoiPct)]);
+    const start = DateTime.fromISO(t.finishedAt).setZone(tz).startOf(unit).toISODate() as string;
+    periods.set(start, [...(periods.get(start) ?? []), toDec(t.returns.netRoiPct)]);
   }
-  return [...months.entries()]
+  let running = new Dec(0);
+  return [...periods.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([month, values]) => ({ month, trades: values.length, averageNetRoiPct: average(values) as DecimalString }));
+    .map(([start, values]) => {
+      running = running.plus(sumOf(values));
+      return {
+        start,
+        trades: values.length,
+        averageNetRoiPct: average(values) as DecimalString,
+        totalNetRoiPct: total(values) as DecimalString,
+        runningTotalNetRoiPct: exact(running),
+      };
+    });
+}
+
+/** Net returns per calendar month: `month` is yyyy-MM. */
+export function monthlyReturns(trades: readonly ReturnsTrade[], tz: string): ({ month: string } & PeriodReturns)[] {
+  return returnsByPeriod(trades, tz, 'month').map(({ start, ...rest }) => ({ month: start.slice(0, 7), ...rest }));
+}
+
+/** Net returns per calendar week: `week` is the date of its Monday, yyyy-MM-dd. */
+export function weeklyReturns(trades: readonly ReturnsTrade[], tz: string): ({ week: string } & PeriodReturns)[] {
+  return returnsByPeriod(trades, tz, 'week').map(({ start, ...rest }) => ({ week: start, ...rest }));
 }

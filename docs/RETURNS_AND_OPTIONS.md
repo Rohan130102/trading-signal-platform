@@ -79,8 +79,13 @@ shows "Trade result +200 pts +56.10% net ROI". Closing alerts sent before this c
 no settings when it was published, its leverage or brokerage is missing, a sold option has no margin, fixed charges
 have no lot size, or it has no recorded entry. It is never shown as 0%.
 
-**Public record rules kept.** Regular and positional trades stay separate. Percentages are averaged per trade, never
-added up or compounded. Points are only totalled per instrument. Trial trades never appear. The outcome buttons narrow
+**Public record rules kept.** Regular and positional trades stay separate. Points are only totalled per instrument.
+
+**Total net ROI.** About Us also shows a total: every trade's net return added up, as if the same margin went into
+each trade. It is never compounded, because a loss beyond -100% would wipe a compounded balance out, and the page says
+it is not any account's return. A chart shows the total month by month or week by week (Monday to Sunday, in the
+desk's time zone), with the average per trade and a running total in its tooltip and table. A month or week without a
+trade with a net return is left out, never shown as 0%. The filters apply to the total like every other figure. Trial trades never appear. The outcome buttons narrow
 the list of trades only; the figures always count every trade in the chosen filters, as before.
 
 ## 3. Database migration
@@ -146,8 +151,8 @@ Tested on the integration database: dry run, apply, a second run that changes no
 
 | Suite                                                            | Result                                                            |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Shared package (`npm run test:unit`)                             | 337 pass in 16 files, including 37 return tests and 4 retry tests |
-| API integration (`npm run test:integration`, real PostgreSQL)    | 368 pass in 22 files, including 23 in `returns.test.ts`           |
+| Shared package (`npm run test:unit`)                             | 338 pass in 16 files, including 38 return tests and 4 retry tests |
+| API integration (`npm run test:integration`, real PostgreSQL)    | 369 pass in 22 files, including 24 in `returns.test.ts`           |
 | Phone (`npm test -w @signaldesk/mobile`)                         | 141 pass in 18 suites                                             |
 | Typecheck (API, web, phone, shared), lint, Prettier, secret scan | clean                                                             |
 
