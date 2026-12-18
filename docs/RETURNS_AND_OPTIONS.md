@@ -63,8 +63,20 @@ the premium paid for one lot. Leverage never applies to options and is refused o
 trade keeps its points and shows no percentage, with the reason.
 
 **Exactness.** All arithmetic uses decimal.js at 50 significant digits, values are stored to 12 decimal places and
-rounded only for display. There is no −100% floor. Partial exits are weighted by the share each closed, superseded
-exits never count, and the entry is the recorded entry (the activation price for trades that waited for entry).
+rounded only for display. Partial exits are weighted by the share each closed, superseded exits never count, and the
+entry is the recorded entry (the activation price for trades that waited for entry).
+
+**Maximum loss per trade.** Each instrument can have a maximum loss in percent, copied onto each trade with its other
+settings. A loss beyond it counts as the maximum, as if the trade was closed before liquidation. BTC/USD, GOLD,
+XAU/USD and XAUT/USD start at 100%. At 170×, a BTC sell from 51,000 to 51,300 works out at −111.90%; with the limit
+it shows −100.00%, marked "max loss", and the calculation panel shows the figure before the limit. Profits and
+smaller losses are untouched, so the worked examples are unchanged. Trades published before the setting existed keep
+their recorded terms and have no limit. The calculation version is now `roi-v2`.
+
+**Points and percentage together.** Wherever a closed trade's points appear, its net ROI appears beside them:
+trade cards and pages, history, the admin dashboard and trades list, admin Performance, and About Us (figures,
+latest results, records). The alert that closes a trade also records the whole trade's result, so its feed card
+shows "Trade result +200 pts +56.10% net ROI". Closing alerts sent before this change keep their original text.
 
 **When there is no percentage.** A trade shows points and the reason instead of a percentage when: its instrument had
 no settings when it was published, its leverage or brokerage is missing, a sold option has no margin, fixed charges
@@ -93,9 +105,13 @@ shaped like production instruments, it configured BTC/USD, GOLD and XAU/USD and 
 
 ## 4. Historical backfill (not run on production)
 
-`apps/api/src/scripts/backfill-financial-terms.ts` gives already-closed BTC/USD, GOLD and XAU/USD trades the reference
-settings: 170× and 0.07% for BTC/USD; 100× and 0.02% for GOLD and XAU/USD. Every such trade is labelled as using
-reference assumptions wherever its return appears.
+`apps/api/src/scripts/backfill-financial-terms.ts` gives already-closed BTC/USD, GOLD, XAU/USD and XAUT/USD trades the
+reference settings: 170× and 0.07% for BTC/USD; 100× and 0.02% for the gold listings; a 100% maximum loss for all.
+Every such trade is labelled as using reference assumptions wherever its return appears.
+
+The second migration, `20261219000000_instrument_max_loss`, adds the maximum loss, sets it to 100% on BTC/USD, GOLD
+and XAU/USD, and gives XAUT/USD the gold settings (100×, 0.02%, 100%), each with an audit row. Its rollback is
+`apps/api/prisma/rollback/20261219000000_instrument_max_loss.down.sql`.
 
 What the backfill does **not** touch:
 
@@ -127,8 +143,8 @@ Tested on the integration database: dry run, apply, a second run that changes no
 
 | Suite                                                            | Result                                                            |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Shared package (`npm run test:unit`)                             | 335 pass in 16 files, including 35 return tests and 4 retry tests |
-| API integration (`npm run test:integration`, real PostgreSQL)    | 365 pass in 22 files, including 21 in `returns.test.ts`           |
+| Shared package (`npm run test:unit`)                             | 342 pass in 16 files, including 42 return tests and 4 retry tests |
+| API integration (`npm run test:integration`, real PostgreSQL)    | 366 pass in 22 files, including 22 in `returns.test.ts`           |
 | Phone (`npm test -w @signaldesk/mobile`)                         | 141 pass in 18 suites                                             |
 | Typecheck (API, web, phone, shared), lint, Prettier, secret scan | clean                                                             |
 
@@ -167,6 +183,20 @@ A local preview (website and API on a throwaway database, made-up trades) was op
 - an admin trade page with the BTC worked example.
 
 The figures matched hand calculations.
+
+For the maximum loss, the same preview was checked again with a BTC sell from 51,000 to 51,300:
+
+- About Us latest results, the admin dashboard and the admin trades list show −300 points with −100.00% net ROI,
+  marked "max loss"; other trades show their percentage beside their points;
+- the admin trade page shows "Max loss, calculated −111.90%", the calculation panel lists the 100% maximum loss,
+  and the closing card shows "Trade result −300 pts −100.00% net ROI · max loss";
+- the instrument editor shows the new field, saves 90 and 100, and the list shows "170× · 0.07% · max loss 100%".
+
+The new migration and its rollback were also rehearsed on a throwaway copy of the production database, which was
+then removed: BTC/USD, GOLD and XAU/USD got 100%, XAUT/USD got 100×, 0.02% and 100%, four audit rows were written,
+no trade changed, and the database refused a limit of 0.
+
+The phone screens were not opened; the phone changes are covered by its typecheck and tests only.
 
 ## 7. Not verified, and limitations
 

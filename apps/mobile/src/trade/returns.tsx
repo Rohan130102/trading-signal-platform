@@ -29,11 +29,13 @@ export function roiTone(value: string | null | undefined): 'success' | 'stop' | 
 /** "+56.10% net ROI", or nothing when the trade has no net return. */
 export function NetRoi({ returns, v = 'small' }: { returns: TradeReturns | null | undefined; v?: TextVariant }) {
   if (!returns?.netRoiPct) return null;
+  // A loss held at the instrument's maximum says so: "−100.00% net ROI · max loss".
+  const limited = returns.lossLimited && returns.netRoiBeforeLimitPct !== null;
   return (
     <T v={v} num c={roiTone(returns.netRoiPct) ?? 'text'} style={{ fontWeight: '700' }} testID="net-roi">
       {formatRoi(returns.netRoiPct)}
       <T v="caption" c="muted">
-        {' net ROI'}
+        {limited ? ' net ROI · max loss' : ' net ROI'}
       </T>
     </T>
   );

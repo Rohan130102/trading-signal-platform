@@ -43,6 +43,7 @@ const FINANCIAL_FIELDS = [
   'brokerageFixed',
   'lotSize',
   'referenceMargin',
+  'maxLossPct',
 ] as const satisfies readonly (keyof FinancialConfig)[];
 
 /**

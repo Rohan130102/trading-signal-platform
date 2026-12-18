@@ -24,6 +24,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { ActivateButton } from '@/components/admin/quick-activate';
 import { canRemove, RemoveTradesDialog, useRestoreTrades } from '@/components/admin/remove-trades';
+import { NetRoi } from '@/components/returns';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
 import { PositionalBadge, TradeTypeBadge, TrialBadge } from '@/components/trade-extras';
 import {
@@ -421,11 +422,14 @@ export default function AdminTradesPage() {
                       {t.stopLoss === null ? <span className="text-subtle">—</span> : formatPrice(t, t.stopLoss)}
                     </td>
                     <td className="num px-4 py-2.5">
-                      {t.aggregate?.weightedPoints ? (
-                        signedPoints(t.aggregate.weightedPoints)
-                      ) : (
-                        <span className="text-muted">n/a</span>
-                      )}
+                      <span className="flex flex-col gap-0.5">
+                        {t.aggregate?.weightedPoints ? (
+                          signedPoints(t.aggregate.weightedPoints)
+                        ) : (
+                          <span className="text-muted">n/a</span>
+                        )}
+                        <NetRoi returns={t.returns} className="text-xs" />
+                      </span>
                     </td>
                     <td className="px-4 py-2.5 text-[13px] text-muted">{formatDateTime(t.publishedAt)}</td>
                   </tr>

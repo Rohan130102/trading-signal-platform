@@ -273,6 +273,24 @@ export function ChangeLine({ event }: { event: FeedEvent }) {
             {signedPoints(p.movementPoints)}
           </T>
         )}
+        {event.type === 'TRADE_CLOSED' && p.tradeResultPoints && (
+          <T v="small" num testID="closed-result" style={{ width: '100%' }}>
+            <T v="small" c="muted">
+              {'Trade result '}
+            </T>
+            <T v="small" num style={{ fontWeight: '600' }}>
+              {signedPoints(p.tradeResultPoints)}
+            </T>
+            {p.tradeNetRoiPct && (
+              <T v="small" num c={roiTone(p.tradeNetRoiPct) ?? 'text'} style={{ fontWeight: '700' }}>
+                {`  ${formatRoi(p.tradeNetRoiPct)}`}
+                <T v="caption" c="muted">
+                  {p.tradeLossLimited ? ' net ROI · max loss' : ' net ROI'}
+                </T>
+              </T>
+            )}
+          </T>
+        )}
       </View>
     );
   }
@@ -607,7 +625,7 @@ export function OutcomeSummary({
         {outcome.weightedPoints && <PriceCell label="Result" value={signedPoints(outcome.weightedPoints)} />}
         {returns?.netRoiPct && (
           <PriceCell
-            label="Net ROI"
+            label={returns.lossLimited ? 'Net ROI, max loss' : 'Net ROI'}
             value={formatRoi(returns.netRoiPct)}
             tone={roiTone(returns.netRoiPct)}
             testID="outcome-net-roi"

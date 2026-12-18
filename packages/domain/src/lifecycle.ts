@@ -153,6 +153,13 @@ export interface EventPayload {
   reason?: CloseReason;
   basis?: CalculationBasis;
   movementPoints?: DecimalString | null;
+  /**
+   * TRADE_CLOSED (on the alert that closes the trade): the whole trade's result, weighted over every exit, and its
+   * net return when it can be calculated. Earlier closing alerts do not have them.
+   */
+  tradeResultPoints?: DecimalString | null;
+  tradeNetRoiPct?: DecimalString | null;
+  tradeLossLimited?: boolean;
   // URGENT_INSTRUCTION / TRAIL_INSTRUCTION / ANNOUNCEMENT
   title?: string;
   message?: string;

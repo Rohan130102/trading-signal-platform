@@ -273,6 +273,7 @@ export class TradesQueries {
           removedAt: r.removal?.removedAt.toISOString() ?? null,
           aggregate:
             closures.length > 0 ? aggregateClosures(closures.map(toClosureRecord), r.status === 'CLOSED') : null,
+          returns: toTradeReturns(r),
         };
       }),
       total,

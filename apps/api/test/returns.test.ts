@@ -87,6 +87,7 @@ function editable(row: Record<string, unknown>, changes: Record<string, unknown>
     'brokerageFixed',
     'lotSize',
     'referenceMargin',
+    'maxLossPct',
   ];
   return { ...Object.fromEntries(keys.map((k) => [k, row[k] ?? null])), ...changes };
 }
@@ -105,7 +106,12 @@ describe('instrument financial settings', () => {
       brokerageRoundTripPct: '0.07',
     });
     expect(btc.financialConfigVersion).toBeGreaterThanOrEqual(1);
-    expect(await instrumentRow('XAU/USD')).toMatchObject({ leverage: '100', brokerageRoundTripPct: '0.02' });
+    expect(btc.maxLossPct).toBe('100');
+    expect(await instrumentRow('XAU/USD')).toMatchObject({
+      leverage: '100',
+      brokerageRoundTripPct: '0.02',
+      maxLossPct: '100',
+    });
   });
 
   it('refuses negative, out-of-range and mismatched values on the server', async () => {
@@ -117,6 +123,9 @@ describe('instrument financial settings', () => {
     expect((await put({ brokerageRoundTripPct: '100' })).status).toBe(422);
     expect((await put({ brokerageEntryPct: '0.03', brokerageExitPct: '0.04' })).status).toBe(422);
     expect((await put({ roiModel: 'OPTION_PREMIUM' })).status).toBe(422);
+    expect((await put({ maxLossPct: '0' })).status).toBe(422);
+    expect((await put({ maxLossPct: '-100' })).status).toBe(422);
+    expect((await put({ maxLossPct: '1001' })).status).toBe(422);
     // An admin app from before these settings sends none of them: they are kept, not cleared.
     const legacy = Object.fromEntries(
       Object.entries(editable(btc)).filter(
@@ -131,12 +140,13 @@ describe('instrument financial settings', () => {
             'brokerageFixed',
             'lotSize',
             'referenceMargin',
+            'maxLossPct',
           ].includes(k),
       ),
     );
     const kept = await admin().req('PUT', `/admin/instruments/${btc.id}`, legacy);
     expect(kept.status).toBe(200);
-    expect(kept.body).toMatchObject({ leverage: '170', brokerageRoundTripPct: '0.07' });
+    expect(kept.body).toMatchObject({ leverage: '170', brokerageRoundTripPct: '0.07', maxLossPct: '100' });
     expect(kept.body.financialConfigVersion).toBe(btc.financialConfigVersion);
   });
 });
@@ -194,9 +204,38 @@ describe('returns of closed trades (the desk worked examples, through the API)',
     });
   });
 
-  it('the closing alert carries points and net return', async () => {
+  it('the closing alert carries points and net return, in its text and for the closing card', async () => {
     const trade = await closedTrade('BTC/USD', 'BUY', '50000', '50200');
     expect((await lastAlert(trade.id)).body).toContain('+200 points | +56.10% net ROI');
+    const payload = await withDb(
+      async (c) =>
+        (
+          await c.query(
+            "SELECT payload FROM signal_events WHERE trade_id = $1 AND type = 'TRADE_CLOSED' ORDER BY seq DESC LIMIT 1",
+            [trade.id],
+          )
+        ).rows[0].payload,
+    );
+    expect(payload).toMatchObject({ tradeResultPoints: '200', tradeNetRoiPct: '56.1', tradeLossLimited: false });
+  });
+
+  it('a loss beyond the maximum loss is held at it: BTC sell 51,000 to 51,300 is -100%, not -111.90%', async () => {
+    const trade = await closedTrade('BTC/USD', 'SELL', '51000', '51300');
+    const detail = await admin().get(`/admin/trades/${trade.id}`);
+    expect(detail.body.returns).toMatchObject({
+      priceMove: '-300',
+      netRoiPct: '-100',
+      lossLimited: true,
+      netRoiBeforeLimitPct: '-111.9',
+      maxLossPct: '100',
+      outcomeAfterCharges: 'LOSS',
+    });
+    expect((await lastAlert(trade.id)).body).toContain('−300 points | −100.00% net ROI');
+    // The admin lists show the percentage beside the points too.
+    const list = await admin().get('/admin/trades?status=CLOSED&pageSize=100');
+    const row = list.body.trades.find((t: { id: string }) => t.id === trade.id);
+    expect(row.returns).toMatchObject({ netRoiPct: '-100', lossLimited: true });
+    expect(row.aggregate.weightedPoints).toBe('-300');
   });
 
   it('changing leverage later leaves earlier trades alone (scenario E), and is audited with before and after', async () => {
