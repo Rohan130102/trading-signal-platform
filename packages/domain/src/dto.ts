@@ -407,6 +407,8 @@ export interface HistoryPage {
 export interface AdminTradesPage {
   trades: (TradeSummary & {
     aggregate: TradeAggregate | null;
+    /** The net return of a closed trade, from its recorded terms. Null while it is open or when nothing was entered. */
+    returns: TradeReturns | null;
     archivedAt: string | null;
     /** Taken off subscriber screens by the Master Admin. */
     removedAt: string | null;
@@ -417,9 +419,9 @@ export interface AdminTradesPage {
 }
 
 export interface DashboardResponse {
-  active: (TradeSummary & { aggregate: TradeAggregate | null })[];
-  awaitingEntry: (TradeSummary & { aggregate: TradeAggregate | null })[];
-  recentlyClosed: (TradeSummary & { aggregate: TradeAggregate | null })[];
+  active: (TradeSummary & { aggregate: TradeAggregate | null; returns: TradeReturns | null })[];
+  awaitingEntry: (TradeSummary & { aggregate: TradeAggregate | null; returns: TradeReturns | null })[];
+  recentlyClosed: (TradeSummary & { aggregate: TradeAggregate | null; returns: TradeReturns | null })[];
   recentEvents: {
     seq: number;
     id: string;

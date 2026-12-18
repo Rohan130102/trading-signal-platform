@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { act, admin, headSeq, LiveClient, newSubscriber, publish, signalBody, waitUntil } from './helpers.js';
+import { act, admin, headSeq, LiveClient, newSubscriber, publish, signalBody, waitUntil, withDb } from './helpers.js';
 
 describe('live delivery', () => {
   it('a connected subscriber receives a new signal without any request', async () => {
@@ -171,6 +171,32 @@ describe('reconnection', () => {
     expect(older.body.events.every((e: { seq: number }) => e.seq < page.body.events[0].seq)).toBe(true);
     const filtered = await client.get('/feed?symbol=BTC/USD');
     expect(filtered.body.events).toHaveLength(0);
+  });
+
+  it('a signal published while a page is read is on that page or newer than its head', async () => {
+    // The head is where the live connection resumes. A signal counted in the head but missing from the page
+    // would never reach the screen. The reads start at staggered moments so that some overlap the commit.
+    const { client } = await newSubscriber(30);
+    for (let i = 0; i < 30; i++) {
+      const publishing = publish();
+      await new Promise((r) => setTimeout(r, i % 15));
+      const [trade, feed, signals] = await Promise.all([
+        publishing,
+        client.get('/feed?limit=30'),
+        client.get('/signals?status=ALL&limit=30'),
+      ]);
+      const seq = await withDb(async (db) => {
+        const found = await db.query(
+          "SELECT seq FROM signal_events WHERE trade_id = $1 AND type = 'SIGNAL_PUBLISHED'",
+          [trade.id],
+        );
+        return Number(found.rows[0].seq);
+      });
+      const onFeed = feed.body.events.some((e: { tradeId: string }) => e.tradeId === trade.id);
+      expect(onFeed || seq > feed.body.headSeq, `alerts read ${i}`).toBe(true);
+      const onSignals = signals.body.cards.some((c: { id: string }) => c.id === trade.id);
+      expect(onSignals || seq > signals.body.headSeq, `signals read ${i}`).toBe(true);
+    }
   });
 
   it('the active list and history reflect the current state', async () => {

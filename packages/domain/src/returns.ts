@@ -11,7 +11,7 @@ import type { Direction } from './signal.js';
  */
 
 /** Bumped whenever a formula below changes. Returned beside every result. */
-export const ROI_CALCULATION_VERSION = 'roi-v1';
+export const ROI_CALCULATION_VERSION = 'roi-v2';
 
 /**
  * LEVERAGED_PRICE_MOVE: crypto, commodities, forex. Net ROI % = (move / entry x 100 x leverage) - (brokerage % x
@@ -94,6 +94,11 @@ export interface FinancialConfig {
   lotSize: DecimalString | null;
   /** Margin for one lot, in the instrument's currency. Needed for the return on margin of an option sale. */
   referenceMargin: DecimalString | null;
+  /**
+   * The most a trade can lose, in percent: 100 means no trade shows worse than -100%, as if it was closed before
+   * liquidation. Missing means no limit. Trades published before this setting existed have none.
+   */
+  maxLossPct: DecimalString | null;
 }
 
 export const EMPTY_FINANCIAL_CONFIG: FinancialConfig = {
@@ -106,6 +111,7 @@ export const EMPTY_FINANCIAL_CONFIG: FinancialConfig = {
   brokerageFixed: null,
   lotSize: null,
   referenceMargin: null,
+  maxLossPct: null,
 };
 
 /**
@@ -140,6 +146,7 @@ export function combinedBrokeragePct(config: FinancialConfig): Dec | null {
 
 const MAX_LEVERAGE = new Dec(10000);
 const MAX_PERCENT = new Dec(100);
+const MAX_LOSS_LIMIT = new Dec(1000);
 
 /**
  * Checks the values an administrator typed. Missing values are allowed (results then say what is missing); invalid
@@ -181,6 +188,10 @@ export function validateFinancialConfig(config: FinancialConfig, assetClass: str
   number('brokerageFixed', 'Fixed brokerage', config.brokerageFixed, { zero: true });
   number('lotSize', 'Lot size', config.lotSize, { zero: false });
   number('referenceMargin', 'Margin per lot', config.referenceMargin, { zero: false });
+  const maxLoss = number('maxLossPct', 'Maximum loss', config.maxLossPct ?? null, { zero: false });
+  if (maxLoss && maxLoss.greaterThan(MAX_LOSS_LIMIT)) {
+    issues.push({ field: 'maxLossPct', code: 'TOO_LARGE', message: 'Maximum loss must be 1,000% or less.' });
+  }
   if (issues.length > 0) return issues;
 
   const option = isOptionType(assetClass);
@@ -304,6 +315,12 @@ export interface TradeReturns {
   /** Charges as a percentage of the capital basis. Always deducted, on wins and losses alike. */
   brokerageImpactPct: DecimalString | null;
   netRoiPct: DecimalString | null;
+  /** The trade's maximum loss in percent, from its recorded terms; null when it has none. */
+  maxLossPct: DecimalString | null;
+  /** True when the calculated loss went beyond the maximum loss and the net return was limited to it. */
+  lossLimited: boolean;
+  /** The net return as calculated, before the maximum loss applied. Only set when the loss was limited. */
+  netRoiBeforeLimitPct: DecimalString | null;
   /** The result after charges; null when the net return is unavailable. */
   outcomeAfterCharges: OutcomeAfterCharges | null;
   /** How the figure was reached, with the trade's own numbers. Null when nothing could be calculated. */
@@ -337,6 +354,9 @@ function unavailable(gap: ReturnsGap, base: Partial<TradeReturns> = {}): TradeRe
     grossRoiPct: null,
     brokerageImpactPct: null,
     netRoiPct: null,
+    maxLossPct: null,
+    lossLimited: false,
+    netRoiBeforeLimitPct: null,
     outcomeAfterCharges: null,
     formula: null,
     ...base,
@@ -372,10 +392,29 @@ function outcomeOf(net: Dec): OutcomeAfterCharges {
 }
 
 /**
+ * The net result with the trade's maximum loss applied: a loss beyond it counts as the maximum loss, as if the trade
+ * was closed before liquidation. Profits and smaller losses are untouched.
+ */
+function withLossLimit(net: Dec, terms: FinancialConfig, formula: string): Partial<TradeReturns> {
+  const limit = terms.maxLossPct == null ? null : toDec(terms.maxLossPct);
+  const floor = limit?.negated() ?? null;
+  const limited = floor !== null && net.lessThan(floor);
+  const final = limited ? (floor as Dec) : net;
+  return {
+    netRoiPct: exact(final),
+    maxLossPct: limit ? canon(limit) : null,
+    lossLimited: limited,
+    netRoiBeforeLimitPct: limited ? exact(net) : null,
+    outcomeAfterCharges: outcomeOf(final),
+    formula: limited ? `${formula}, limited to ${pctText(final)} (maximum loss)` : formula,
+  };
+}
+
+/**
  * The return of one finished trade. Exits are weighted by the share of the position each closed, so a trade with
  * several targets counts its position once, never once per target. Charges are deducted once, for the whole
- * position, on wins and losses alike. Nothing is capped: a modelled loss beyond -100% is reported as calculated,
- * because this is a signal model, not a record of any account.
+ * position, on wins and losses alike. A loss beyond the trade's recorded maximum loss counts as that maximum, as if the
+ * trade was closed before liquidation; without a maximum, a modelled loss is reported as calculated.
  */
 export function computeTradeReturns(input: ReturnsInput): TradeReturns {
   if (!input.fullyClosed) return unavailable('NOT_FINISHED');
@@ -448,9 +487,7 @@ export function computeTradeReturns(input: ReturnsInput): TradeReturns {
       ...available(base),
       brokeragePct: canon(brokerage),
       brokerageImpactPct: exact(impact),
-      netRoiPct: exact(net),
-      outcomeAfterCharges: outcomeOf(net),
-      formula: `(${movePart}) − (${numText(brokerage)} × ${numText(leverage)}) = ${pctText(net)}`,
+      ...withLossLimit(net, terms, `(${movePart}) − (${numText(brokerage)} × ${numText(leverage)}) = ${pctText(net)}`),
     };
   }
 
@@ -488,9 +525,7 @@ export function computeTradeReturns(input: ReturnsInput): TradeReturns {
       brokeragePct: brokerage ? canon(brokerage) : null,
       fixedCharges: fixedCharges ? exact(fixedCharges) : null,
       brokerageImpactPct: exact(impact),
-      netRoiPct: exact(net),
-      outcomeAfterCharges: outcomeOf(net),
-      formula: `${grossPart} − ${chargesText} = ${pctText(net)}`,
+      ...withLossLimit(net, terms, `${grossPart} − ${chargesText} = ${pctText(net)}`),
     };
   }
 
@@ -535,9 +570,11 @@ export function computeTradeReturns(input: ReturnsInput): TradeReturns {
     brokeragePct: brokerage && !fixed ? canon(brokerage) : null,
     fixedCharges: fixedCharges ? exact(fixedCharges) : null,
     brokerageImpactPct: exact(impact),
-    netRoiPct: exact(net),
-    outcomeAfterCharges: outcomeOf(net),
-    formula: `((${moveText} × ${numText(lot)}) − ${numText(charges)}) ÷ ${numText(margin)} × 100 = ${pctText(net)}`,
+    ...withLossLimit(
+      net,
+      terms,
+      `((${moveText} × ${numText(lot)}) − ${numText(charges)}) ÷ ${numText(margin)} × 100 = ${pctText(net)}`,
+    ),
   };
 }
 
@@ -620,9 +657,27 @@ export function explainReturns(
             : '';
     lines.push({ label: 'Brokerage', value: `${how}${formatRoi(toDec(r.brokerageImpactPct).negated().toFixed())}` });
   }
-  if (r.netRoiPct) lines.push({ label: 'Net return', value: formatRoi(r.netRoiPct) });
+  if (r.maxLossPct) {
+    lines.push({ label: 'Maximum loss per trade', value: `${groupThousands(toDec(r.maxLossPct).toFixed())}%` });
+  }
+  if (r.netRoiPct) {
+    lines.push({
+      label: 'Net return',
+      value:
+        r.lossLimited && r.netRoiBeforeLimitPct
+          ? `${formatRoi(r.netRoiPct)} (calculated ${formatRoi(r.netRoiBeforeLimitPct)})`
+          : formatRoi(r.netRoiPct),
+    });
+  }
   if (r.formula) lines.push({ label: 'Formula', value: r.formula });
   if (r.gap) notes.push(RETURNS_GAP_TEXT[r.gap]);
+  if (r.lossLimited && r.maxLossPct && r.netRoiBeforeLimitPct) {
+    notes.push(
+      `The calculated loss of ${formatRoi(r.netRoiBeforeLimitPct)} is beyond the maximum loss of ${groupThousands(
+        toDec(r.maxLossPct).toFixed(),
+      )}%, so this trade counts as closed before liquidation.`,
+    );
+  }
   if (r.marginPerLot) notes.push('Return on the margin for one lot. The premium change is not a return on capital.');
   if (r.source === 'REFERENCE_BACKFILL') notes.push(REFERENCE_TERMS_NOTE);
   notes.push(`Modelled from recorded signal prices (${r.calculationVersion}). Not a record of any account.`);

@@ -73,9 +73,10 @@ function returnsSummary(row: Row): string {
       : row.brokerageFixed !== null
         ? `${row.brokerageFixed} ${row.quoteCurrency} fixed`
         : 'no brokerage';
+  const limit = row.maxLossPct ? ` · max loss ${row.maxLossPct}%` : '';
   return row.roiModel === 'OPTION_PREMIUM'
-    ? `Premium · ${charge}`
-    : `${row.leverage ? `${row.leverage}×` : 'no leverage'} · ${charge}`;
+    ? `Premium · ${charge}${limit}`
+    : `${row.leverage ? `${row.leverage}×` : 'no leverage'} · ${charge}${limit}`;
 }
 
 const nullable = (v: string) => (v === '' || v === null ? null : v);
@@ -111,6 +112,7 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
           brokerageFixed: row.brokerageFixed,
           lotSize: row.lotSize,
           referenceMargin: row.referenceMargin,
+          maxLossPct: row.maxLossPct,
         }
       : BLANK,
   });
@@ -137,7 +139,8 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
       | 'brokerageExitPct'
       | 'brokerageFixed'
       | 'lotSize'
-      | 'referenceMargin',
+      | 'referenceMargin'
+      | 'maxLossPct',
   ) => form.register(name, { setValueAs: nullable });
   const save = useMutation({
     mutationFn: (values: Values) =>
@@ -414,6 +417,24 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
                   hint="Without it, sold options show points and premium change, but no return on margin."
                 >
                   {(c) => <Input {...c} className="num" inputMode="decimal" {...decimal('referenceMargin')} />}
+                </Field>
+              )}
+              {roiModel && (
+                <Field
+                  label="Maximum loss per trade (%)"
+                  error={errors.maxLossPct?.message}
+                  hint="A losing trade never shows worse than this, as if closed before liquidation. 100 means −100%. Leave empty for no limit."
+                >
+                  {(c) => (
+                    <Input
+                      {...c}
+                      className="num"
+                      inputMode="decimal"
+                      placeholder="100"
+                      data-testid="max-loss"
+                      {...decimal('maxLossPct')}
+                    />
+                  )}
                 </Field>
               )}
               {impact && (

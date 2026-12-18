@@ -237,7 +237,17 @@ export default function AdminTradePage() {
                       : 'No position recorded'
                   }
                 />
-                {t.returns?.netRoiPct && <Stat label="Net ROI, modelled" value={formatRoi(t.returns.netRoiPct)} />}
+                {t.returns?.netRoiPct && (
+                  <Stat
+                    label="Net ROI, modelled"
+                    value={formatRoi(t.returns.netRoiPct)}
+                    hint={
+                      t.returns.lossLimited && t.returns.netRoiBeforeLimitPct
+                        ? `Max loss, calculated ${formatRoi(t.returns.netRoiBeforeLimitPct)}`
+                        : undefined
+                    }
+                  />
+                )}
               </dl>
               {t.returns && t.returns.gap !== 'NOT_FINISHED' && t.returns.gap !== 'NO_RESULT' && (
                 <div className="border-t border-line px-4 pb-3">

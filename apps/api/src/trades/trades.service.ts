@@ -32,7 +32,9 @@ import {
   canonicalContract,
   closedResultLine,
   computeTradeReturns,
+  type DecimalString,
   type FinancialTerms,
+  type TradeReturns,
   isOptionType,
   type OptionContract,
   optionInstrumentLabel,
@@ -511,10 +513,11 @@ export class TradesService {
         const state = toTradeState(row);
         const decision = decide(state, await this.withPlatformDefaults(command), new Date());
         // The alert that closes a trade carries its result: points, and the net return when it can be calculated.
-        const resultLine =
+        const result =
           decision.next.status === 'CLOSED' && state.status !== 'CLOSED'
             ? closingResult(row, decision.closures, state.direction)
             : null;
+        const resultLine = result ? closedResultLine(result.points, result.returns) : null;
         const lastBroadcast = decision.events.findLastIndex((e) => e.broadcast);
 
         let version = state.version;
@@ -541,7 +544,17 @@ export class TradesService {
               resultLine && i === lastBroadcast
                 ? [rendered.body, resultLine].filter(Boolean).join('\n')
                 : rendered.body,
-            payload: { ...event.payload, ...tradeMarks(row) },
+            payload: {
+              ...event.payload,
+              ...tradeMarks(row),
+              ...(result && i === lastBroadcast
+                ? {
+                    tradeResultPoints: result.points,
+                    tradeNetRoiPct: result.returns.netRoiPct,
+                    tradeLossLimited: result.returns.lossLimited,
+                  }
+                : {}),
+            },
             templateId: template?.id ?? null,
             actorId: actor.id,
             idempotencyKey: i === 0 ? command.idempotencyKey : `${command.idempotencyKey}:${i}`,
@@ -762,7 +775,7 @@ function closingResult(
   row: Prisma.TradeGetPayload<{ include: { closures: true } }>,
   fresh: NewClosure[],
   direction: TradeState['direction'],
-): string | null {
+): { points: DecimalString | null; returns: TradeReturns } | null {
   const superseded = new Set(fresh.map((c) => c.supersedesClosureId).filter(Boolean));
   const kept = row.closures.filter((c) => c.supersededByEventId === null && !superseded.has(c.id));
   const all = [
@@ -796,7 +809,7 @@ function closingResult(
       entryPrice: c.entryPrice,
     })),
   });
-  return closedResultLine(aggregate.weightedPoints, returns);
+  return { points: aggregate.weightedPoints, returns };
 }
 
 function tradeMarks(trade: { category: TradeCategory; publishMode: PublishMode }): Partial<EventPayload> {

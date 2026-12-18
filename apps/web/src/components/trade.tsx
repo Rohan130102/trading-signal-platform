@@ -271,6 +271,26 @@ function ChangeLine({ event }: { event: FeedEvent }) {
             <span className="num">{signedPoints(p.movementPoints)}</span>
           </span>
         )}
+        {event.type === 'TRADE_CLOSED' && p.tradeResultPoints && (
+          <span className="mt-0.5 block text-[13px]" data-testid="closed-result">
+            <span className="text-muted">Trade result </span>
+            <span className="num font-semibold">{signedPoints(p.tradeResultPoints)}</span>
+            {p.tradeNetRoiPct && (
+              <span
+                className={clsx(
+                  'num ml-2 font-semibold',
+                  roiTone(p.tradeNetRoiPct) === 'success' && 'text-success',
+                  roiTone(p.tradeNetRoiPct) === 'stop' && 'text-stop',
+                )}
+              >
+                {formatRoi(p.tradeNetRoiPct)}
+                <span className="ml-1 text-xs font-medium text-muted">
+                  {p.tradeLossLimited ? 'net ROI · max loss' : 'net ROI'}
+                </span>
+              </span>
+            )}
+          </span>
+        )}
       </p>
     );
   }
@@ -561,7 +581,11 @@ export function OutcomeSummary({
         )}
         {outcome.weightedPoints && <PriceCell label="Result" value={signedPoints(outcome.weightedPoints)} />}
         {returns?.netRoiPct && (
-          <PriceCell label="Net ROI" value={formatRoi(returns.netRoiPct)} tone={roiTone(returns.netRoiPct)} />
+          <PriceCell
+            label={returns.lossLimited ? 'Net ROI, max loss' : 'Net ROI'}
+            value={formatRoi(returns.netRoiPct)}
+            tone={roiTone(returns.netRoiPct)}
+          />
         )}
         {outcome.closedFraction !== '1' && <PriceCell label="Closed so far" value={percent(outcome.closedFraction)} />}
       </dl>

@@ -1,4 +1,11 @@
-import { type PublicPerformanceResponse, type PublicTradeRecord, percent, signedPoints } from '@signaldesk/domain';
+import {
+  type PublicPerformanceResponse,
+  type PublicTradeRecord,
+  percent,
+  signedPoints,
+  tradeName,
+} from '@signaldesk/domain';
+import { NetRoi } from '@/components/returns';
 import { ArrowRight } from 'lucide-react';
 import { DirectionBadge } from '@/components/trade';
 import { TradeTypeBadge } from '@/components/trade-extras';
@@ -81,14 +88,15 @@ export function LatestResults({ records }: { records: PublicTradeRecord[] }) {
             className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate font-semibold">{r.symbol}</span>
+              <span className="truncate font-semibold">{tradeName(r)}</span>
               {r.direction && <DirectionBadge direction={r.direction} />}
             </div>
             <p className="flex items-center gap-2">
               <Swatch fill={FILL[r.outcome as string] ?? 'var(--chart-even)'} className="size-3" />
               <span className="text-sm text-muted">{WORD[r.outcome as string]}</span>
-              <span className="ml-auto text-xl font-semibold tracking-tight">
-                {signedPoints(r.weightedPoints as string)}
+              <span className="ml-auto flex flex-col items-end">
+                <span className="text-xl font-semibold tracking-tight">{signedPoints(r.weightedPoints as string)}</span>
+                <NetRoi returns={r.returns} className="text-[13px]" />
               </span>
             </p>
             <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs text-muted">

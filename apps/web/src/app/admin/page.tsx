@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { type FormEvent, useState } from 'react';
 import { toast } from 'sonner';
 import { DispatchStatus } from '@/components/admin/dispatch';
+import { NetRoi } from '@/components/returns';
 import { AwaitingActions } from '@/components/admin/quick-activate';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
 import { PositionalBadge, TrialBadge } from '@/components/trade-extras';
@@ -280,12 +281,13 @@ export default function AdminDashboard() {
                       <DirectionBadge direction={t.direction} />
                       <span className="font-semibold">{tradeName(t)}</span>
                       <span className="num text-xs text-subtle">{t.ref}</span>
-                      <span className="num ml-auto text-[13px]">
+                      <span className="num ml-auto flex items-baseline gap-2 text-[13px]">
                         {t.aggregate?.weightedPoints ? (
                           signedPoints(t.aggregate.weightedPoints)
                         ) : (
                           <span className="text-muted">Not measured</span>
                         )}
+                        <NetRoi returns={t.returns} />
                       </span>
                     </Link>
                   </li>
