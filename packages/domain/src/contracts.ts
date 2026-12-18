@@ -111,7 +111,6 @@ export const instrumentSchema = z.strictObject({
   brokerageFixed: priceSchema.nullable().optional(),
   lotSize: priceSchema.nullable().optional(),
   referenceMargin: priceSchema.nullable().optional(),
-  maxLossPct: priceSchema.nullable().optional(),
 });
 export type InstrumentInput = z.infer<typeof instrumentSchema>;
 

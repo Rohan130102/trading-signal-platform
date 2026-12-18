@@ -285,7 +285,7 @@ export function ChangeLine({ event }: { event: FeedEvent }) {
               <T v="small" num c={roiTone(p.tradeNetRoiPct) ?? 'text'} style={{ fontWeight: '700' }}>
                 {`  ${formatRoi(p.tradeNetRoiPct)}`}
                 <T v="caption" c="muted">
-                  {p.tradeLossLimited ? ' net ROI · max loss' : ' net ROI'}
+                  {' net ROI'}
                 </T>
               </T>
             )}
@@ -625,7 +625,7 @@ export function OutcomeSummary({
         {outcome.weightedPoints && <PriceCell label="Result" value={signedPoints(outcome.weightedPoints)} />}
         {returns?.netRoiPct && (
           <PriceCell
-            label={returns.lossLimited ? 'Net ROI, max loss' : 'Net ROI'}
+            label="Net ROI"
             value={formatRoi(returns.netRoiPct)}
             tone={roiTone(returns.netRoiPct)}
             testID="outcome-net-roi"

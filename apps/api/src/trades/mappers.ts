@@ -252,7 +252,6 @@ export function instrumentFinancials(row: Prisma.InstrumentGetPayload<object>) {
     brokerageFixed: str(row.brokerageFixed),
     lotSize: str(row.lotSize),
     referenceMargin: str(row.referenceMargin),
-    maxLossPct: str(row.maxLossPct),
   };
 }
 

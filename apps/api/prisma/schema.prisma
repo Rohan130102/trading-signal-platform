@@ -346,8 +346,6 @@ model Instrument {
   brokerageFixed         Decimal?        @map("brokerage_fixed") @db.Decimal(24, 8)
   lotSize                Decimal?        @map("lot_size") @db.Decimal(24, 8)
   referenceMargin        Decimal?        @map("reference_margin") @db.Decimal(24, 8)
-  /// The most a trade can lose, in percent: 100 means no trade shows worse than -100%. Null means no limit.
-  maxLossPct             Decimal?        @map("max_loss_pct") @db.Decimal(12, 8)
   /// Goes up by one with each change to the settings above.
   financialConfigVersion Int             @default(0) @map("financial_config_version")
   createdAt              DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)

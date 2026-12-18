@@ -551,7 +551,6 @@ export class TradesService {
                 ? {
                     tradeResultPoints: result.points,
                     tradeNetRoiPct: result.returns.netRoiPct,
-                    tradeLossLimited: result.returns.lossLimited,
                   }
                 : {}),
             },
