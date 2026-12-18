@@ -144,7 +144,7 @@ Tested on the integration database: dry run, apply, a second run that changes no
 | Suite                                                            | Result                                                            |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------- |
 | Shared package (`npm run test:unit`)                             | 342 pass in 16 files, including 42 return tests and 4 retry tests |
-| API integration (`npm run test:integration`, real PostgreSQL)    | 366 pass in 22 files, including 22 in `returns.test.ts`           |
+| API integration (`npm run test:integration`, real PostgreSQL)    | 367 pass in 22 files, including 22 in `returns.test.ts`           |
 | Phone (`npm test -w @signaldesk/mobile`)                         | 141 pass in 18 suites                                             |
 | Typecheck (API, web, phone, shared), lint, Prettier, secret scan | clean                                                             |
 

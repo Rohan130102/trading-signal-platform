@@ -23,6 +23,7 @@ import {
 import { notFound } from '../common/http.js';
 import { Prisma, PrismaService, str } from '../db/prisma.service.js';
 import { AudienceService } from '../feed/audience.service.js';
+import { broadcastHead } from '../feed/broadcast-head.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { AttachmentsService } from '../attachments/attachments.service.js';
 import {
@@ -75,7 +76,8 @@ export class TradesQueries {
     query: { before?: number; after?: number; limit: number; symbol?: string },
   ): Promise<FeedPage> {
     const ascending = query.after !== undefined;
-    const from = await this.audience.periods(userId);
+    // The head is read before the events: see broadcastHead.
+    const [from, head] = await Promise.all([this.audience.periods(userId), broadcastHead(this.prisma)]);
     const where: Prisma.SignalEventWhereInput = {
       broadcast: true,
       ...this.audience.eventWhere(from),
@@ -91,14 +93,13 @@ export class TradesQueries {
     });
     const hasMore = rows.length > query.limit;
     const page = hasMore ? rows.slice(0, query.limit) : rows;
-    const [head, user, unread] = await Promise.all([
-      this.prisma.signalEvent.aggregate({ where: { broadcast: true }, _max: { seq: true } }),
+    const [user, unread] = await Promise.all([
       this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { lastReadSeq: true } }),
       this.audience.unreadCount(userId),
     ]);
     return {
       events: page.map((r) => toFeedEvent(r, r.trade?.status ?? null)),
-      headSeq: Number(head._max.seq ?? 0),
+      headSeq: head,
       lastReadSeq: Number(user.lastReadSeq),
       unread,
       hasMore,

@@ -21,6 +21,7 @@ import { Prisma, PrismaService } from '../db/prisma.service.js';
 import { toFeedEvent, toPublicOutcome, toTradeSummary } from '../trades/mappers.js';
 import { TradeExtrasService } from '../trades/trade-extras.js';
 import { AudienceService } from './audience.service.js';
+import { broadcastHead } from './broadcast-head.js';
 
 /** The latest update plus up to three earlier ones, which is all a collapsed card shows. */
 const RECENT_UPDATES = 4;
@@ -62,10 +63,12 @@ export class FeedService {
 
   async signals(userId: string, query: SignalsQuery): Promise<SignalsPage> {
     const statuses = statusesForGroup(query.status);
-    const [user, hidden, from] = await Promise.all([
+    // The head is read before the trades: see broadcastHead.
+    const [user, hidden, from, head] = await Promise.all([
       this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { lastReadSeq: true } }),
       this.hiddenIds(userId, 'TRADE'),
       this.audience.periods(userId),
+      broadcastHead(this.prisma),
     ]);
     const where: Prisma.TradeWhereInput = {
       AND: [this.audience.tradeWhere(from)],
@@ -106,8 +109,7 @@ export class FeedService {
             })
           ).map((e) => e.tradeId),
     );
-    const [head, unread, extras] = await Promise.all([
-      this.prisma.signalEvent.aggregate({ where: { broadcast: true }, _max: { seq: true } }),
+    const [unread, extras] = await Promise.all([
       this.unreadCount(userId),
       this.extras.forTrades(page.map((r) => r.id)),
     ]);
@@ -122,7 +124,7 @@ export class FeedService {
     return {
       cards,
       nextBefore: hasMore ? (cards[cards.length - 1]?.activitySeq ?? null) : null,
-      headSeq: Number(head._max.seq ?? 0),
+      headSeq: head,
       unread,
     };
   }
