@@ -260,17 +260,7 @@ export default function AdminTrade() {
                         : 'No position recorded'
                     }
                   />
-                  {t.returns?.netRoiPct && (
-                    <Stat
-                      label="Net ROI, modelled"
-                      value={formatRoi(t.returns.netRoiPct)}
-                      hint={
-                        t.returns.lossLimited && t.returns.netRoiBeforeLimitPct
-                          ? `Max loss, calculated ${formatRoi(t.returns.netRoiBeforeLimitPct)}`
-                          : undefined
-                      }
-                    />
-                  )}
+                  {t.returns?.netRoiPct && <Stat label="Net ROI, modelled" value={formatRoi(t.returns.netRoiPct)} />}
                 </View>
                 <ReturnsGapNote returns={t.returns} />
                 {t.returns && t.returns.gap !== 'NOT_FINISHED' && t.returns.gap !== 'NO_RESULT' && (

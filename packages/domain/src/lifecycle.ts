@@ -159,7 +159,6 @@ export interface EventPayload {
    */
   tradeResultPoints?: DecimalString | null;
   tradeNetRoiPct?: DecimalString | null;
-  tradeLossLimited?: boolean;
   // URGENT_INSTRUCTION / TRAIL_INSTRUCTION / ANNOUNCEMENT
   title?: string;
   message?: string;

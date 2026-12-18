@@ -284,9 +284,7 @@ function ChangeLine({ event }: { event: FeedEvent }) {
                 )}
               >
                 {formatRoi(p.tradeNetRoiPct)}
-                <span className="ml-1 text-xs font-medium text-muted">
-                  {p.tradeLossLimited ? 'net ROI · max loss' : 'net ROI'}
-                </span>
+                <span className="ml-1 text-xs font-medium text-muted">net ROI</span>
               </span>
             )}
           </span>
@@ -581,11 +579,7 @@ export function OutcomeSummary({
         )}
         {outcome.weightedPoints && <PriceCell label="Result" value={signedPoints(outcome.weightedPoints)} />}
         {returns?.netRoiPct && (
-          <PriceCell
-            label={returns.lossLimited ? 'Net ROI, max loss' : 'Net ROI'}
-            value={formatRoi(returns.netRoiPct)}
-            tone={roiTone(returns.netRoiPct)}
-          />
+          <PriceCell label="Net ROI" value={formatRoi(returns.netRoiPct)} tone={roiTone(returns.netRoiPct)} />
         )}
         {outcome.closedFraction !== '1' && <PriceCell label="Closed so far" value={percent(outcome.closedFraction)} />}
       </dl>

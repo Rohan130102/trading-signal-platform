@@ -21,14 +21,10 @@ export function roiTone(value: string | null | undefined): 'success' | 'stop' | 
   return d.greaterThan(0) ? 'success' : d.lessThan(0) ? 'stop' : undefined;
 }
 
-/**
- * "+56.10% net ROI", or nothing when the trade has no net return. A loss held at the instrument's maximum says so:
- * "−100.00% net ROI · max loss".
- */
+/** "+56.10% net ROI", or nothing when the trade has no net return. */
 export function NetRoi({ returns, className }: { returns: TradeReturns | null | undefined; className?: string }) {
   if (!returns?.netRoiPct) return null;
   const tone = roiTone(returns.netRoiPct);
-  const limited = returns.lossLimited && returns.netRoiBeforeLimitPct;
   return (
     <span
       className={clsx(
@@ -38,14 +34,9 @@ export function NetRoi({ returns, className }: { returns: TradeReturns | null | 
         className,
       )}
       data-testid="net-roi"
-      title={
-        limited
-          ? `Limited to the maximum loss: closed before liquidation (calculated ${formatRoi(returns.netRoiBeforeLimitPct)})`
-          : undefined
-      }
     >
       {formatRoi(returns.netRoiPct)}
-      <span className="ml-1 text-xs font-medium text-muted">{limited ? 'net ROI · max loss' : 'net ROI'}</span>
+      <span className="ml-1 text-xs font-medium text-muted">net ROI</span>
     </span>
   );
 }

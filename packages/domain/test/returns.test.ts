@@ -25,7 +25,7 @@ const terms = (over: Partial<FinancialTerms> = {}): FinancialTerms => ({
   instrumentType: 'CRYPTO',
   currency: 'USD',
   configVersion: 1,
-  calculationVersion: 'roi-v2',
+  calculationVersion: 'roi-v1',
   recordedAt: '2026-12-17T00:00:00.000Z',
   ...over,
 });
@@ -155,81 +155,22 @@ describe('leveraged price movement: the examples the desk specified', () => {
   });
 });
 
-describe('maximum loss per trade: closed before liquidation', () => {
-  const BTC_LIMITED = { ...BTC, maxLossPct: '100' };
-
-  it('BTCUSD sell 51,000 to 51,300 at 170x: -111.90% as calculated, -100.00% with a 100% maximum loss', () => {
-    const open = computeTradeReturns(closed(BTC, 'SELL', '51000', '51300'));
-    expect(pct(open.netRoiPct)).toBe('-111.90');
-    expect(open.lossLimited).toBe(false);
-
-    const r = computeTradeReturns(closed(BTC_LIMITED, 'SELL', '51000', '51300'));
+describe('losses are shown in full, with no floor at -100%', () => {
+  it('BTCUSD sell 51,000 to 51,300 at 170x is -111.90%', () => {
+    const r = computeTradeReturns(closed(BTC, 'SELL', '51000', '51300'));
     expect(r.priceMove).toBe('-300');
     expect(pct(r.grossRoiPct)).toBe('-100.00');
     expect(pct(r.brokerageImpactPct)).toBe('11.90');
-    expect(r.netRoiPct).toBe('-100');
-    expect(r.lossLimited).toBe(true);
-    expect(pct(r.netRoiBeforeLimitPct)).toBe('-111.90');
-    expect(r.maxLossPct).toBe('100');
-    expect(r.outcomeAfterCharges).toBe('LOSS');
-    expect(r.formula).toContain('limited to -100.00% (maximum loss)');
-  });
-
-  it('leaves the desk examples, profits and smaller losses exactly as they were', () => {
-    for (const [direction, entry, exit, net] of [
-      ['BUY', '50000', '50200', '56.10'],
-      ['BUY', '50000', '49800', '-79.90'],
-      ['SELL', '50000', '49800', '56.10'],
-      ['SELL', '50000', '50200', '-79.90'],
-      ['BUY', '50000', '50000', '-11.90'],
-    ] as const) {
-      const r = computeTradeReturns(closed(BTC_LIMITED, direction, entry, exit));
-      expect(pct(r.netRoiPct)).toBe(net);
-      expect(r.lossLimited).toBe(false);
-      expect(r.netRoiBeforeLimitPct).toBeNull();
-    }
-    const gold = computeTradeReturns(closed({ ...GOLD, maxLossPct: '100' }, 'SELL', '2000', '1990'));
-    expect(pct(gold.netRoiPct)).toBe('48.00');
-  });
-
-  it('a 90% maximum stops a loss at -90%; a loss of exactly the maximum is not limited', () => {
-    expect(computeTradeReturns(closed({ ...BTC, maxLossPct: '90' }, 'SELL', '51000', '51300')).netRoiPct).toBe('-90');
-    // 50,000 to 49,700 buy: -300 points, -0.6% x 170 = -102%, minus 11.9% = -113.9%.
-    const exactly = computeTradeReturns(closed({ ...BTC, maxLossPct: '113.9' }, 'BUY', '50000', '49700'));
-    expect(exactly.netRoiPct).toBe('-113.9');
-    expect(exactly.lossLimited).toBe(false);
-  });
-
-  it('trades recorded before the setting existed have no maximum and keep their calculated loss', () => {
-    const { maxLossPct: _omitted, ...older } = BTC_LIMITED;
-    const r = computeTradeReturns(closed(older as FinancialTerms, 'SELL', '51000', '51300'));
     expect(pct(r.netRoiPct)).toBe('-111.90');
-    expect(r.maxLossPct).toBeNull();
+    expect(r.outcomeAfterCharges).toBe('LOSS');
   });
 
-  it('applies to option returns too', () => {
-    const sold = { ...NIFTY, lotSize: '75', referenceMargin: '1500', maxLossPct: '100' };
-    // Sell 200 to 260: -60 x 75 = -4,500 on a 1,500 margin = -300% before charges.
-    const r = computeTradeReturns(closed(sold, 'SELL', '200', '260'));
-    expect(r.netRoiPct).toBe('-100');
-    expect(r.lossLimited).toBe(true);
-  });
-
-  it('is checked like the other settings', () => {
-    expect(validateFinancialConfig({ ...BTC, maxLossPct: '100' }, 'CRYPTO')).toEqual([]);
-    expect(validateFinancialConfig({ ...BTC, maxLossPct: '0' }, 'CRYPTO')[0]?.code).toBe('NOT_POSITIVE');
-    expect(validateFinancialConfig({ ...BTC, maxLossPct: '-100' }, 'CRYPTO')[0]?.code).toBe('NOT_POSITIVE');
-    expect(validateFinancialConfig({ ...BTC, maxLossPct: 'all' }, 'CRYPTO')[0]?.code).toBe('INVALID_NUMBER');
-    expect(validateFinancialConfig({ ...BTC, maxLossPct: '1001' }, 'CRYPTO')[0]?.code).toBe('TOO_LARGE');
-  });
-
-  it('the calculation panel shows the maximum and the loss as calculated', async () => {
+  it('the calculation panel shows the loss as calculated', async () => {
     const { explainReturns } = await import('../src/index.js');
-    const r = computeTradeReturns(closed(BTC_LIMITED, 'SELL', '51000', '51300'));
-    const { lines, notes } = explainReturns(r, { pricePrecision: 2 });
-    expect(lines).toContainEqual({ label: 'Maximum loss per trade', value: '100%' });
-    expect(lines).toContainEqual({ label: 'Net return', value: '−100.00% (calculated −111.90%)' });
-    expect(notes.join(' ')).toContain('closed before liquidation');
+    const r = computeTradeReturns(closed(BTC, 'SELL', '51000', '51300'));
+    const { lines } = explainReturns(r, { pricePrecision: 2 });
+    expect(lines).toContainEqual({ label: 'Net return', value: '−111.90%' });
+    expect(r.formula).toContain('= -111.90%');
   });
 });
 

@@ -25,18 +25,13 @@ import { PrismaClient } from '../generated/prisma/client.js';
  * signals were never entered, so they get none. Nothing else on a trade changes, no event is written and no alert
  * is sent. One audit entry records the run. To undo it: prisma/rollback/backfill-financial-terms.down.sql.
  */
-type Reference = {
-  leverage: string;
-  brokerageRoundTripPct: string;
-  /** No trade shows a loss worse than this: closed before liquidation. */
-  maxLossPct: string;
-};
+type Reference = { leverage: string; brokerageRoundTripPct: string };
 const REFERENCE: Record<string, Reference> = {
-  'BTC/USD': { leverage: '170', brokerageRoundTripPct: '0.07', maxLossPct: '100' },
+  'BTC/USD': { leverage: '170', brokerageRoundTripPct: '0.07' },
   // GOLD, XAU/USD and XAUT/USD are gold priced in US dollars, listed under three symbols over time.
-  GOLD: { leverage: '100', brokerageRoundTripPct: '0.02', maxLossPct: '100' },
-  'XAU/USD': { leverage: '100', brokerageRoundTripPct: '0.02', maxLossPct: '100' },
-  'XAUT/USD': { leverage: '100', brokerageRoundTripPct: '0.02', maxLossPct: '100' },
+  GOLD: { leverage: '100', brokerageRoundTripPct: '0.02' },
+  'XAU/USD': { leverage: '100', brokerageRoundTripPct: '0.02' },
+  'XAUT/USD': { leverage: '100', brokerageRoundTripPct: '0.02' },
 };
 
 const args = process.argv.slice(2);
@@ -65,7 +60,6 @@ function referenceTerms(symbol: string, assetClass: string, currency: string, at
     leverage: ref.leverage,
     brokerageModel: 'PERCENT',
     brokerageRoundTripPct: ref.brokerageRoundTripPct,
-    maxLossPct: ref.maxLossPct,
     source: 'REFERENCE_BACKFILL',
     symbol,
     instrumentType: assetClass,

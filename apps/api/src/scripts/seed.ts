@@ -23,13 +23,11 @@ const INSTRUMENTS = [
     contractMultiplier: '1',
     unitLabel: 'oz',
     sortOrder: 10,
-    // The desk's reference settings for gold: 100x, 0.02% brokerage for entry and exit together, and no trade shows
-    // a loss worse than -100% (closed before liquidation).
+    // The desk's reference settings for gold: 100x, 0.02% brokerage for entry and exit together.
     roiModel: 'LEVERAGED_PRICE_MOVE' as const,
     leverage: '100',
     brokerageModel: 'PERCENT' as const,
     brokerageRoundTripPct: '0.02',
-    maxLossPct: '100',
     financialConfigVersion: 1,
   },
   {
@@ -50,7 +48,6 @@ const INSTRUMENTS = [
     leverage: '170',
     brokerageModel: 'PERCENT' as const,
     brokerageRoundTripPct: '0.07',
-    maxLossPct: '100',
     financialConfigVersion: 1,
   },
 ];

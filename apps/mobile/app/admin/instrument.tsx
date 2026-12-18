@@ -62,7 +62,6 @@ interface Form {
   brokerageFixed: string;
   lotSize: string;
   referenceMargin: string;
-  maxLossPct: string;
 }
 
 const EMPTY: Form = {
@@ -92,7 +91,6 @@ const EMPTY: Form = {
   brokerageFixed: '',
   lotSize: '',
   referenceMargin: '',
-  maxLossPct: '',
 };
 
 function fromRow(row: InstrumentRow): Form {
@@ -123,7 +121,6 @@ function fromRow(row: InstrumentRow): Form {
     brokerageFixed: row.brokerageFixed ?? '',
     lotSize: row.lotSize ?? '',
     referenceMargin: row.referenceMargin ?? '',
-    maxLossPct: row.maxLossPct ?? '',
   };
 }
 
@@ -201,7 +198,6 @@ function Editor() {
           : null,
       lotSize: form.roiModel === 'OPTION_PREMIUM' ? optional(form.lotSize) : null,
       referenceMargin: form.roiModel === 'OPTION_PREMIUM' ? optional(form.referenceMargin) : null,
-      maxLossPct: form.roiModel ? optional(form.maxLossPct) : null,
     });
     if (!parsed.success) {
       const next: Record<string, string> = {};
@@ -519,18 +515,6 @@ function Editor() {
               {...num}
               hint="Without it, sold options show points and premium change, but no return on margin."
               error={errors.referenceMargin}
-            />
-          )}
-          {form.roiModel && (
-            <Field
-              label="Maximum loss per trade (%)"
-              value={form.maxLossPct}
-              onChangeText={set('maxLossPct')}
-              {...num}
-              placeholder="100"
-              testID="max-loss"
-              hint="A losing trade never shows worse than this, as if closed before liquidation. 100 means −100%. Leave empty for no limit."
-              error={errors.maxLossPct}
             />
           )}
           {impact && (
