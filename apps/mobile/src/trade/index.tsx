@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
+  currencySymbol,
   eventHeading,
   CLOSE_REASON_LABELS,
   type Direction,
@@ -156,6 +157,7 @@ export function Levels({
   originalStopLoss,
   big,
   hideStop,
+  currency,
 }: {
   precision: number;
   entryLow?: string;
@@ -168,8 +170,11 @@ export function Levels({
   big?: boolean;
   /** The stop-loss is shown on its own nearby (the trade page's stop-loss panel). */
   hideStop?: boolean;
+  /** Prices with their currency sign, as options premiums are written ("₹100.00"). */
+  currency?: string;
 }) {
-  const fmt = (v: string) => formatPrice({ pricePrecision: precision }, v);
+  const fmt = (v: string) =>
+    `${currency ? currencySymbol(currency) : ''}${formatPrice({ pricePrecision: precision }, v)}`;
   const moved = originalStopLoss != null && stopLoss !== null && originalStopLoss !== stopLoss;
   return (
     <View style={styles.levels}>
@@ -199,7 +204,6 @@ export function Levels({
           label={t.status === 'HIT' ? `Target ${t.index}, reached` : `Target ${t.index}`}
           value={fmt(t.price)}
           tone={t.status === 'HIT' ? 'success' : undefined}
-          strike={t.status === 'HIT'}
         />
       ))}
     </View>
@@ -625,6 +629,7 @@ export function OutcomeSummary({
         {outcome.weightedPoints && <PriceCell label="Result" value={signedPoints(outcome.weightedPoints)} />}
         {returns?.netRoiPct && (
           <PriceCell
+            big
             label="Net ROI"
             value={formatRoi(returns.netRoiPct)}
             tone={roiTone(returns.netRoiPct)}

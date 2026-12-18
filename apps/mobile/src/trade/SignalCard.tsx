@@ -1,6 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   CLOSE_REASON_LABELS,
+  currencySymbol,
   type FeedEvent,
   formatDateTime,
   formatPrice,
@@ -18,6 +19,7 @@ import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
 import { Badge, T } from '@/ui';
 import { PositionalBadge, TradeTypeBadge } from './extras';
+import { OptionLine } from './returns';
 import { ChangeLine, DirectionBadge, StatusBadge, Time } from './index';
 
 const OUTCOME = {
@@ -89,6 +91,7 @@ export function CompactLevels({
   stopLoss,
   originalStopLoss,
   targets,
+  currency,
 }: {
   precision: number;
   entryLow: string;
@@ -98,9 +101,13 @@ export function CompactLevels({
   stopLoss: string | null;
   originalStopLoss?: string | null;
   targets: Pick<TargetState, 'index' | 'price' | 'status'>[];
+  /** Prices with their currency sign, as options premiums are written ("₹100.00"). */
+  currency?: string;
 }) {
-  const fmt = (v: string) => formatPrice({ pricePrecision: precision }, v);
+  const fmt = (v: string) =>
+    `${currency ? currencySymbol(currency) : ''}${formatPrice({ pricePrecision: precision }, v)}`;
   const range = entryType === 'RANGE';
+  const c = useColors();
   if (stopLoss === null) {
     return (
       <View style={styles.levels}>
@@ -136,17 +143,20 @@ export function CompactLevels({
               –
             </T>
           )}
-          {targets.map((t) => (
-            <T
-              key={t.index}
-              v="price"
-              c={t.status === 'HIT' ? 'success' : 'text'}
-              strike={t.status === 'HIT'}
-              numberOfLines={1}
-            >
-              {fmt(t.price)}
-            </T>
-          ))}
+          {targets.map((t) =>
+            t.status === 'HIT' ? (
+              <View key={t.index} style={styles.hit}>
+                <Ionicons name="checkmark" size={13} color={c.success} />
+                <T v="price" c="success" numberOfLines={1}>
+                  {fmt(t.price)}
+                </T>
+              </View>
+            ) : (
+              <T key={t.index} v="price" c="text" numberOfLines={1}>
+                {fmt(t.price)}
+              </T>
+            ),
+          )}
         </View>
       </View>
     </View>
@@ -267,6 +277,7 @@ export const SignalCard = memo(function SignalCard({
         )}
       </View>
 
+      <OptionLine direction={card.direction} option={card.option} />
       <CompactLevels
         precision={card.pricePrecision}
         entryLow={card.entryLow}
@@ -275,6 +286,7 @@ export const SignalCard = memo(function SignalCard({
         targets={card.targets}
         stopLoss={card.stopLoss}
         originalStopLoss={card.originalStopLoss}
+        currency={card.option ? card.quoteCurrency : undefined}
       />
 
       {latest && (
@@ -365,6 +377,7 @@ const styles = StyleSheet.create({
   level: { flex: 1, minWidth: 0 },
   targets: { flex: 1.5 },
   targetRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 10 },
+  hit: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   latest: { borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: space.sm, gap: 2 },
   latestRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   expand: {

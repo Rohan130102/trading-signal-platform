@@ -288,6 +288,8 @@ export function Dialog({
   description,
   children,
   wide,
+  sheet,
+  footer,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -295,6 +297,10 @@ export function Dialog({
   description?: ReactNode;
   children: ReactNode;
   wide?: boolean;
+  /** On a phone, a sheet attached to the bottom edge, within reach of the thumb. Centred on larger screens. */
+  sheet?: boolean;
+  /** Actions kept in view below the content, however long it is. */
+  footer?: ReactNode;
 }) {
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
@@ -303,10 +309,17 @@ export function Dialog({
         <RadixDialog.Content
           aria-describedby={description ? undefined : undefined}
           className={clsx(
-            'fixed left-1/2 top-1/2 z-50 w-[calc(100vw-24px)] max-h-[calc(100dvh-24px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-line-strong bg-surface shadow-float animate-dialog focus:outline-none',
-            wide ? 'max-w-2xl' : 'max-w-md',
+            'fixed z-50 flex flex-col border border-line-strong bg-surface shadow-float focus:outline-none',
+            sheet
+              ? 'max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[88dvh] max-sm:rounded-t-2xl max-sm:border-b-0 max-sm:pb-[env(safe-area-inset-bottom)] max-sm:animate-sheet sm:left-1/2 sm:top-1/2 sm:w-[calc(100vw-24px)] sm:max-h-[calc(100dvh-24px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:animate-dialog'
+              : 'left-1/2 top-1/2 w-[calc(100vw-24px)] max-h-[calc(100dvh-24px)] -translate-x-1/2 -translate-y-1/2 rounded-2xl animate-dialog',
+            wide ? 'sm:max-w-2xl' : 'sm:max-w-md',
+            !sheet && (wide ? 'max-w-2xl' : 'max-w-md'),
           )}
         >
+          {sheet && (
+            <span aria-hidden className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-line-strong sm:hidden" />
+          )}
           <div className="flex items-start justify-between gap-4 px-5 pt-5">
             <div className="min-w-0">
               <RadixDialog.Title className="text-lg font-semibold">{title}</RadixDialog.Title>
@@ -323,7 +336,8 @@ export function Dialog({
               <X className="size-5" aria-hidden />
             </RadixDialog.Close>
           </div>
-          <div className="px-5 pb-5 pt-4">{children}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-4">{children}</div>
+          {footer && <div className="flex gap-2 border-t border-line px-5 py-3">{footer}</div>}
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>

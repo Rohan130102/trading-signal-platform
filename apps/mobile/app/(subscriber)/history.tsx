@@ -3,6 +3,8 @@ import {
   CLOSE_REASON_LABELS,
   filterToQuery,
   formatDateTime,
+  formatPrice,
+  formatRoi,
   type HistoryResponse,
   type HistoryRow,
   signedPoints,
@@ -17,7 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { FilterBar, useInstruments, useSavedFilter } from '@/filters';
 import { api, queryString } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
-import { DirectionBadge, NetRoi, PositionalBadge, StatusBadge, TradeTypeBadge } from '@/trade';
+import { DirectionBadge, PositionalBadge, roiTone, StatusBadge, TradeTypeBadge } from '@/trade';
 import { useColors } from '@/theme';
 import { radius, space } from '@/theme/tokens';
 import {
@@ -44,6 +46,37 @@ function useDebounced<T>(value: T, ms: number): T {
     return () => clearTimeout(timer);
   }, [ms, value]);
   return settled;
+}
+
+/** Entry → exit and the points: how a finished trade went, in one line. Open trades show their entry. */
+function PriceLine({ row }: { row: HistoryRow }) {
+  const c = useColors();
+  const fmt = (v: string) => formatPrice(row, v);
+  const entry =
+    row.entryType === 'RANGE'
+      ? `${fmt(row.entryLow)} – ${fmt(row.entryHigh)}`
+      : fmt(row.outcome?.returns?.entryPrice ?? row.entryLow);
+  const exit = row.outcome?.averageExit;
+  return (
+    <View style={styles.prices}>
+      <T v="small" c="muted" num>
+        {entry}
+      </T>
+      {exit ? (
+        <>
+          <Ionicons name="arrow-forward" size={12} color={c.subtle} accessibilityLabel="exited at" />
+          <T v="small" num>
+            {fmt(exit)}
+          </T>
+        </>
+      ) : null}
+      {row.outcome?.weightedPoints ? (
+        <T v="small" num style={styles.points}>
+          {signedPoints(row.outcome.weightedPoints)}
+        </T>
+      ) : null}
+    </View>
+  );
 }
 
 /**
@@ -266,18 +299,24 @@ export default function History() {
                 </T>
               )}
             </View>
-            <View style={styles.identity}>
-              <T v="small" c="muted" num style={{ flexShrink: 1 }}>
-                {formatDateTime(item.publishedAt)}
-                {item.outcome?.reason ? ` · ${CLOSE_REASON_LABELS[item.outcome.reason]}` : ''}
-              </T>
-              <View style={{ flexGrow: 1 }} />
-              {item.outcome?.weightedPoints && (
-                <T v="small" num style={{ fontWeight: '600' }}>
-                  {signedPoints(item.outcome.weightedPoints)}
+            <View style={styles.result}>
+              <View style={styles.shrink}>
+                <PriceLine row={item} />
+                <T v="caption" c="subtle" num numberOfLines={1}>
+                  {formatDateTime(item.publishedAt)}
+                  {item.outcome?.reason ? ` · ${CLOSE_REASON_LABELS[item.outcome.reason]}` : ''}
                 </T>
-              )}
-              <NetRoi returns={item.outcome?.returns} />
+              </View>
+              {item.outcome?.returns?.netRoiPct ? (
+                <View style={styles.roi} testID="net-roi">
+                  <T v="strong" num c={roiTone(item.outcome.returns.netRoiPct) ?? 'text'} style={styles.roiValue}>
+                    {formatRoi(item.outcome.returns.netRoiPct)}
+                  </T>
+                  <T v="caption" c="muted">
+                    net ROI
+                  </T>
+                </View>
+              ) : null}
             </View>
           </Pressable>
         )}
@@ -310,4 +349,10 @@ const styles = StyleSheet.create({
   row: { padding: space.md, gap: space.sm, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
   identity: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm },
   menu: { width: 44, height: 36, alignItems: 'center', justifyContent: 'center', marginVertical: -8 },
+  result: { flexDirection: 'row', alignItems: 'flex-end', gap: space.md },
+  shrink: { flex: 1, minWidth: 0, gap: 2 },
+  prices: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 6 },
+  points: { fontWeight: '600' },
+  roi: { alignItems: 'flex-end' },
+  roiValue: { fontSize: 17, lineHeight: 21 },
 });

@@ -12,12 +12,13 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { Activity } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { Suspense } from 'react';
 import { TradeCard } from '@/components/trade';
 import { TradeTypeFilter } from '@/components/trade-extras';
 import { PushPrompt } from '@/components/subscriber/push-prompt';
 import { buttonClass, EmptyState, ErrorState, Loading, PageHeader, Segmented } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useUrlFilters } from '@/lib/url-filters';
 
 function Group({ id, title, trades }: { id: string; title: string; trades: TradeSummary[] }) {
   if (trades.length === 0) return null;
@@ -47,13 +48,27 @@ function Count({ n }: { n: number }) {
  * Live trades only: those in progress first, then those still to start. A trade leaves this page the moment it
  * closes and is in History straight away; nothing is listed twice.
  */
-export default function SignalsPage() {
+const VIEW = { kind: 'REGULAR' as TradeCategory, type: '' as TradeType | '' };
+
+export default function SignalsRoute() {
+  return (
+    <Suspense fallback={<Loading rows={3} label="Loading signals" />}>
+      <SignalsPage />
+    </Suspense>
+  );
+}
+
+function SignalsPage() {
   const active = useQuery({
     queryKey: ['active'],
     queryFn: () => api.get<{ trades: TradeSummary[] }>('/trades/active'),
   });
-  const [type, setType] = useState<TradeType | null>(null);
-  const [kind, setKind] = useState<TradeCategory>('REGULAR');
+  // Kept in the address, so opening a trade and coming back shows the same tab and type.
+  const [view, setView] = useUrlFilters(VIEW);
+  const kind: TradeCategory = view.kind === 'POSITIONAL' ? 'POSITIONAL' : 'REGULAR';
+  const type = view.type || null;
+  const setKind = (value: TradeCategory) => setView({ kind: value });
+  const setType = (value: TradeType | null) => setView({ type: value ?? '' });
   const all = active.data?.trades ?? [];
   // Live trades are few, so the filters work on what is already here and live updates keep flowing in.
   // Positional trades ("Big Moves") have their own tab: a different kind of opportunity, never mixed in.
