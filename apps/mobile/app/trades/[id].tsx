@@ -66,6 +66,7 @@ export default function TradeScreen() {
   });
   const refresh = useCallback(() => trade.refetch(), [trade]);
   const t = trade.data;
+  const finished = t?.status === 'CLOSED' || t?.status === 'CANCELLED' || t?.status === 'EXPIRED';
   const [busy, setBusy] = useState(false);
 
   const markedFor = useRef<string | null>(null);
@@ -192,6 +193,10 @@ export default function TradeScreen() {
             {STATUS_NOTE[t.status] && (
               <Notice tone={t.status === 'PUBLISHED' ? 'update' : 'neutral'}>{STATUS_NOTE[t.status]}</Notice>
             )}
+            {/* A finished trade leads with how it went; its levels are history, so the stop-loss is one of them. */}
+            {finished && t.outcome && (
+              <OutcomeSummary outcome={t.outcome} precision={t.pricePrecision} currency={t.quoteCurrency} />
+            )}
             <Card style={{ gap: space.md }}>
               <Levels
                 big
@@ -202,17 +207,20 @@ export default function TradeScreen() {
                 targets={t.targets}
                 stopLoss={t.stopLoss}
                 originalStopLoss={t.originalStopLoss}
-                hideStop
+                hideStop={!finished}
+                currency={t.option ? t.quoteCurrency : undefined}
               />
-              <StopPanel
-                stopLoss={t.stopLoss}
-                originalStopLoss={t.originalStopLoss}
-                stopUpdatedAt={t.stopUpdatedAt}
-                latestInstruction={t.latestInstruction}
-                precision={t.pricePrecision}
-                quoteCurrency={t.quoteCurrency}
-                events={t.events}
-              />
+              {!finished && (
+                <StopPanel
+                  stopLoss={t.stopLoss}
+                  originalStopLoss={t.originalStopLoss}
+                  stopUpdatedAt={t.stopUpdatedAt}
+                  latestInstruction={t.latestInstruction}
+                  precision={t.pricePrecision}
+                  quoteCurrency={t.quoteCurrency}
+                  events={t.events}
+                />
+              )}
               {t.commentary ? (
                 <T v="small" c="muted">
                   {t.commentary}
@@ -223,7 +231,7 @@ export default function TradeScreen() {
                 {t.closedAt ? ` · Closed ${formatDateTime(t.closedAt)}` : ''}
               </T>
             </Card>
-            {t.outcome && (
+            {!finished && t.outcome && (
               <OutcomeSummary outcome={t.outcome} precision={t.pricePrecision} currency={t.quoteCurrency} />
             )}
             <ScreenshotStrip tradeId={t.id} attachments={t.attachments} />
