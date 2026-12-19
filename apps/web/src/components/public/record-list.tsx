@@ -188,11 +188,11 @@ export function RecordList({ records }: { records: PublicTradeRecord[] }) {
                 className="flex flex-col gap-1.5 border-b border-line px-4 py-3 last:border-b-0"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-semibold">{tradeName(r)}</span>
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="font-semibold [overflow-wrap:anywhere]">{tradeName(r)}</span>
                     {r.direction && <DirectionBadge direction={r.direction} />}
                   </span>
-                  <span className="flex flex-col items-end gap-0.5">
+                  <span className="flex shrink-0 flex-col items-end gap-0.5 text-right">
                     <Result record={r} />
                     <NetRoi returns={r.returns} className="text-[13px]" />
                   </span>
