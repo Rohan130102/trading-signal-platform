@@ -83,6 +83,14 @@ const removeBody = (ids: string[], extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+const deleteBody = (ids: string[], extra: Record<string, unknown> = {}) => ({
+  tradeIds: ids,
+  expectedCount: ids.length,
+  reason: 'Test trade published as live',
+  confirm: 'DELETE',
+  ...extra,
+});
+
 describe('Master Admin', () => {
   it('is the first administrator, and says so', async () => {
     expect((await admin().get('/auth/me')).body.isMasterAdmin).toBe(true);
@@ -105,6 +113,13 @@ describe('Master Admin', () => {
       await client.req('PUT', '/admin/settings', await settings()),
       await client.post('/admin/trade-removals', removeBody([published.body.trade.id])),
       await client.post('/admin/trade-removals/restore', { tradeIds: [published.body.trade.id] }),
+      await client.post('/admin/trade-deletions', deleteBody([published.body.trade.id])),
+      await client.post('/admin/trade-deletions/restore', { tradeIds: [published.body.trade.id] }),
+      await client.post('/admin/public-record/unlist', {
+        tradeId: published.body.trade.id,
+        reason: 'Published by mistake',
+      }),
+      await client.post('/admin/public-record/relist', { tradeId: published.body.trade.id }),
       await client.req('PUT', `/admin/subscribers/${(await newSubscriber()).id}/screenshots`, {
         screenshotsAllowed: true,
       }),
@@ -297,7 +312,7 @@ describe('removing trades from subscriber screens', () => {
     expect((await admin().get(`/admin/trades/${closed.id}`)).body.removal).toBeNull();
   });
 
-  it('takes a trade off every subscriber screen, keeps it for administrators and in every figure', async () => {
+  it('takes a trade off every subscriber screen and out of every figure, and keeps it for administrators', async () => {
     const sub = await newSubscriber(30);
     const closed = await closedTrade();
     const before = (await admin().get('/admin/performance')).body;
@@ -322,16 +337,16 @@ describe('removing trades from subscriber screens', () => {
     const alerts = (await sub.client.get('/notifications?limit=50')).body.items;
     expect(alerts.map((a: { tradeId: string }) => a.tradeId)).not.toContain(closed.id);
 
-    // Still there for administrators, frozen, and counted exactly as before.
+    // Still there for administrators, frozen, and no longer counted.
     const detail = (await admin().get(`/admin/trades/${closed.id}`)).body;
     expect(detail.removal).toMatchObject({ removedBy: 'Root Admin', reason: 'Published by mistake during testing' });
     expect(detail.allowedActions).toEqual([]);
     const listed = (await admin().get('/admin/trades?removed=REMOVED&pageSize=100')).body.trades;
     expect(listed.find((t: { id: string }) => t.id === closed.id)?.removedAt).toEqual(expect.any(String));
     const after = (await admin().get('/admin/performance')).body;
-    // Still counted: hiding a trade from subscribers never changes the results.
-    expect(after.results.losses).toBe(before.results.losses);
-    expect(after.counts.total).toBe(before.counts.total);
+    // Off the record: the losing trade leaves the figures, and the audit log below keeps its outcome.
+    expect(after.results.losses).toBe(before.results.losses - 1);
+    expect(after.counts.total).toBe(before.counts.total - 1);
     const correct = await act(detail, 'CORRECT', { reason: 'Should not alert anyone', exitPrice: '1' });
     expect(correct.status).toBe(409);
     expect(correct.body.error.code).toBe('TRADE_REMOVED');
@@ -342,11 +357,123 @@ describe('removing trades from subscriber screens', () => {
       expect.objectContaining({ id: closed.id, ref: closed.ref, status: 'CLOSED', outcome: 'LOSS' }),
     ]);
 
-    // And it comes back.
+    // And it comes back, counted again.
     expect((await admin().post('/admin/trade-removals/restore', { tradeIds: [closed.id] })).body).toEqual({
       restored: 1,
     });
     expect((await sub.client.get(`/trades/${closed.id}`)).status).toBe(200);
+    expect((await admin().get('/admin/performance')).body.counts.total).toBe(before.counts.total);
+  });
+});
+
+describe('deleting trades', () => {
+  it('is the Master Admin’s alone, all or nothing, needs a reason and the typed word, and never live trades', async () => {
+    const closed = await closedTrade();
+    const live = await activeTrade();
+    const withLive = await admin().post('/admin/trade-deletions', deleteBody([closed.id, live.id]));
+    expect(withLive.status).toBe(409);
+    expect(withLive.body.error.message).toMatch(/still live/);
+    expect((await admin().post('/admin/trade-deletions', deleteBody([closed.id], { confirm: 'REMOVE' }))).status).toBe(
+      422,
+    );
+    expect((await admin().post('/admin/trade-deletions', deleteBody([closed.id], { reason: 'x' }))).status).toBe(422);
+    expect((await admin().post('/admin/trade-deletions', deleteBody([closed.id], { expectedCount: 2 }))).status).toBe(
+      409,
+    );
+    expect((await admin().get(`/admin/trades/${closed.id}`)).body.deletion).toBeNull();
+  });
+
+  it('hides a trade from everyone and every figure, and restoring puts back exactly what was there', async () => {
+    const sub = await newSubscriber(30);
+    const desk = (await newAdmin()).client;
+    const closed = await closedTrade();
+    const approval = await admin().post('/admin/compliance/public-performance/approvals', {
+      jurisdiction: 'Test jurisdiction',
+      scope: 'Automated test only',
+      reviewerName: 'Test Reviewer',
+      documentReference: 'TEST-DOC-DELETE',
+      effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    onTestFinished(async () => {
+      await admin().post(`/admin/compliance/public-performance/approvals/${approval.body.id}/revoke`);
+    });
+    const gated = new Client(null, ctx().gatedApi);
+    const publicBefore = (await gated.get('/public/performance')).body;
+    const internalBefore = (await admin().get('/admin/performance')).body;
+    expect(publicBefore.records.map((r: { ref: string }) => r.ref)).toContain(closed.ref);
+    const ids = async (client: Client, query = '') =>
+      (await client.get(`/admin/trades?pageSize=100&status=CLOSED${query}`)).body.trades.map(
+        (t: { id: string }) => t.id,
+      );
+    expect(await ids(desk)).toContain(closed.id);
+
+    const deleted = await admin().post('/admin/trade-deletions', deleteBody([closed.id]));
+    expect(deleted.body).toEqual({ deleted: 1 });
+
+    // Subscribers: gone everywhere.
+    expect((await sub.client.get(`/trades/${closed.id}`)).status).toBe(404);
+    expect((await sub.client.get('/trades/history?pageSize=100')).body.trades.map((t: any) => t.id)).not.toContain(
+      closed.id,
+    );
+    // Other administrators: not in any list, not even when they ask for deleted ones, and no trade page.
+    expect(await ids(desk)).not.toContain(closed.id);
+    expect(await ids(desk, '&deleted=DELETED')).not.toContain(closed.id);
+    expect((await desk.get(`/admin/trades/${closed.id}`)).status).toBe(404);
+    expect(
+      (await desk.get('/admin/audit?action=TRADES_DELETED')).body.entries.some(
+        (e: { metadata: { trades?: { id: string }[] } }) => e.metadata.trades?.some((t) => t.id === closed.id),
+      ),
+    ).toBe(false);
+    // The Master Admin: only in the Deleted list, frozen, with who, when and why.
+    expect(await ids(admin())).not.toContain(closed.id);
+    expect(await ids(admin(), '&deleted=DELETED')).toContain(closed.id);
+    const detail = (await admin().get(`/admin/trades/${closed.id}`)).body;
+    expect(detail.deletion).toMatchObject({ deletedBy: 'Root Admin', reason: 'Test trade published as live' });
+    expect(detail.allowedActions).toEqual([]);
+    // Every figure, internal and public, without it.
+    const internalAfter = (await admin().get('/admin/performance')).body;
+    expect(internalAfter.counts.total).toBe(internalBefore.counts.total - 1);
+    expect(internalAfter.results.losses).toBe(internalBefore.results.losses - 1);
+    const publicAfter = (await gated.get('/public/performance')).body;
+    expect(publicAfter.records.map((r: { ref: string }) => r.ref)).not.toContain(closed.ref);
+    expect(publicAfter.counts.total).toBe(publicBefore.counts.total - 1);
+    expect(publicAfter.results.losses).toBe(publicBefore.results.losses - 1);
+    // Nothing else can bring it back to screens, or touch it.
+    expect((await admin().post('/admin/trade-removals/restore', { tradeIds: [closed.id] })).body).toEqual({
+      restored: 0,
+    });
+    expect((await sub.client.get(`/trades/${closed.id}`)).status).toBe(404);
+    expect(
+      (await admin().post('/admin/public-record/unlist', { tradeId: closed.id, reason: 'Already deleted' })).status,
+    ).toBe(404);
+    expect((await admin().post('/admin/trade-deletions', deleteBody([closed.id]))).status).toBe(409);
+    // The audit entry names the trade and its losing outcome.
+    const entry = (await admin().get('/admin/audit?action=TRADES_DELETED')).body.entries[0];
+    expect(entry.metadata.trades).toEqual([
+      expect.objectContaining({ id: closed.id, ref: closed.ref, status: 'CLOSED', outcome: 'LOSS' }),
+    ]);
+
+    // Restored: back for everyone and in every figure, exactly as before.
+    expect((await admin().post('/admin/trade-deletions/restore', { tradeIds: [closed.id] })).body).toEqual({
+      restored: 1,
+    });
+    expect((await sub.client.get(`/trades/${closed.id}`)).status).toBe(200);
+    expect(await ids(desk)).toContain(closed.id);
+    expect((await admin().get(`/admin/trades/${closed.id}`)).body).toMatchObject({ deletion: null, removal: null });
+    expect((await admin().get('/admin/performance')).body.counts).toEqual(internalBefore.counts);
+    expect((await gated.get('/public/performance')).body.counts).toEqual(publicBefore.counts);
+  });
+
+  it('keeps a trade that was already off subscriber screens off them after it is restored', async () => {
+    const closed = await closedTrade();
+    expect((await admin().post('/admin/trade-removals', removeBody([closed.id]))).status).toBe(200);
+    expect((await admin().post('/admin/trade-deletions', deleteBody([closed.id]))).status).toBe(200);
+    expect((await admin().post('/admin/trade-deletions/restore', { tradeIds: [closed.id] })).status).toBe(200);
+    const detail = (await admin().get(`/admin/trades/${closed.id}`)).body;
+    expect(detail.deletion).toBeNull();
+    expect(detail.removal).toMatchObject({ reason: 'Published by mistake during testing' });
+    await admin().post('/admin/trade-removals/restore', { tradeIds: [closed.id] });
   });
 });
 
@@ -421,7 +548,7 @@ describe('screenshot permission', () => {
 });
 
 describe('public results page', () => {
-  it('shows times and definitions, counts removed trades, and never filters figures by outcome', async () => {
+  it('shows times and definitions, leaves removed trades out, and never filters figures by outcome', async () => {
     const closed = await closedTrade();
     await admin().post('/admin/trade-removals', removeBody([closed.id]));
     onTestFinished(async () => {
@@ -440,23 +567,27 @@ describe('public results page', () => {
     });
     const gated = new Client(null, ctx().gatedApi);
     const all = (await gated.get('/public/performance')).body;
-    const record = all.records.find((r: { ref: string }) => r.ref === closed.ref);
-    expect(record).toMatchObject({
+    // Taken off subscriber screens, so off the record: neither listed nor counted.
+    expect(all.records.map((r: { ref: string }) => r.ref)).not.toContain(closed.ref);
+    const shown = await closedTrade();
+    const listed = (await gated.get('/public/performance')).body;
+    expect(listed.records.find((r: { ref: string }) => r.ref === shown.ref)).toMatchObject({
       status: 'CLOSED',
       outcome: 'LOSS',
       publishedAt: expect.any(String),
       finishedAt: expect.any(String),
     });
+    expect(listed.results.losses).toBe(all.results.losses + 1);
     // One set of results, the same calculation as the administrators' dashboard.
     const internal = (await admin().get('/admin/performance')).body;
-    expect(all.counts).toEqual(internal.counts);
-    expect(all.results).toEqual(internal.results);
-    expect(JSON.stringify(all)).not.toMatch(/basis|HYPOTHETICAL|DECLARED|verified/i);
+    expect(listed.counts).toEqual(internal.counts);
+    expect(listed.results).toEqual(internal.results);
+    expect(JSON.stringify(listed)).not.toMatch(/basis|HYPOTHETICAL|DECLARED|verified/i);
 
     // Asking for winners only changes nothing: figures are never chosen by outcome.
     const wins = (await gated.get('/public/performance?outcome=WIN')).body;
-    expect(wins.results).toEqual(all.results);
-    expect(wins.records).toHaveLength(all.records.length);
+    expect(wins.results).toEqual(listed.results);
+    expect(wins.records).toHaveLength(listed.records.length);
 
     const info = (await new Client().get('/public/info')).body;
     expect(info).toHaveProperty('aboutBody');

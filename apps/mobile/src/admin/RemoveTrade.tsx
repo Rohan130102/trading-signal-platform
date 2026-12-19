@@ -63,9 +63,9 @@ export function RemoveTradeSheet({
       <T c="muted">
         Subscribers stop seeing it everywhere: Signals, History, Alerts and the trade page, in the app and on the web.
       </T>
-      <Notice tone="neutral" icon="stats-chart-outline" title="Still counted in performance">
-        Nothing is deleted. Administrators still see it, you can put it back, and every performance figure keeps
-        counting it, so removing a losing trade never improves the results.
+      <Notice tone="neutral" icon="stats-chart-outline" title="Out of the figures">
+        Nothing is deleted. Administrators still see it and you can put it back. It stops counting in every figure: the
+        About Us page and Performance.
       </Notice>
       <Field
         testID="remove-reason"

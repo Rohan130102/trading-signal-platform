@@ -11,12 +11,10 @@ interface Actor {
 }
 
 /**
- * An administrator taking a trade off the list of signals on the public About Us page, or putting it back. Every
- * published live trade is listed there by itself when it finishes; this is the only way to leave one out. Nothing
- * is deleted and nothing else changes: subscribers still see the trade, and every public figure (counts, win rate,
- * points, the running total) keeps counting it, so leaving a losing trade off the list can never make the results
- * look better. The page shows only the list, not how many are left off it. The audit log keeps who did it, why,
- * and the trade's outcome at the time. A trade can be unlisted before it finishes; it then never appears on the list.
+ * The Master Admin taking a trade off the public About Us page, or putting it back. Every published live trade is
+ * listed there by itself when it finishes, and the page counts exactly what it lists: a trade taken off is neither
+ * listed nor counted in any figure. Subscribers still see the trade. The audit log keeps who did it, why, and the
+ * trade's outcome at the time. A trade can be taken off before it finishes; it then never appears there.
  */
 @Injectable()
 export class PublicListingService {
@@ -28,12 +26,22 @@ export class PublicListingService {
   async unlist(tradeId: string, reason: string, actor: Actor) {
     return this.prisma.$transaction(async (tx) => {
       const [row] = await tx.$queryRaw<
-        { id: string; ref: string | null; status: TradeStatus; publish_mode: string; unlisted: boolean }[]
+        {
+          id: string;
+          ref: string | null;
+          status: TradeStatus;
+          publish_mode: string;
+          unlisted: boolean;
+          deleted: boolean;
+        }[]
       >`
-        SELECT t.id, t.ref, t.status, t.publish_mode::text AS publish_mode, (u.trade_id IS NOT NULL) AS unlisted
-        FROM trades t LEFT JOIN trade_public_unlistings u ON u.trade_id = t.id
+        SELECT t.id, t.ref, t.status, t.publish_mode::text AS publish_mode, (u.trade_id IS NOT NULL) AS unlisted,
+          (d.trade_id IS NOT NULL) AS deleted
+        FROM trades t
+        LEFT JOIN trade_public_unlistings u ON u.trade_id = t.id
+        LEFT JOIN trade_deletions d ON d.trade_id = t.id
         WHERE t.id = ${tradeId}::uuid FOR UPDATE OF t`;
-      if (!row || row.status === 'DRAFT') throw notFound('Trade not found');
+      if (!row || row.status === 'DRAFT' || row.deleted) throw notFound('Trade not found');
       if (row.publish_mode !== 'LIVE') {
         throw new AppError(409, 'NOT_ON_PUBLIC_RECORD', 'Trial trades are never on the About Us page.');
       }
@@ -68,6 +76,7 @@ export class PublicListingService {
 
   async relist(tradeId: string, actor: Actor) {
     return this.prisma.$transaction(async (tx) => {
+      if ((await tx.tradeDeletion.count({ where: { tradeId } })) > 0) throw notFound('Trade not found');
       const removed = await tx.tradePublicUnlisting.deleteMany({ where: { tradeId } });
       if (removed.count === 0) throw new AppError(409, 'NOT_UNLISTED', 'This trade is already on the About Us list.');
       const trade = await tx.trade.findUnique({ where: { id: tradeId }, select: { ref: true } });

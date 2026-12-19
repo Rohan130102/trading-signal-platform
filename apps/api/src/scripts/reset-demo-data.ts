@@ -6,7 +6,7 @@ import { PrismaClient } from '../generated/prisma/client.js';
 /**
  * Clears demonstration data so the service can start fresh: every trade (drafts included), every signal event,
  * exit, execution record and announcement, and everything that hangs off them (deliveries, read marks, hidden
- * items, archive and removal marks).
+ * items, archive, removal and deletion marks).
  *
  * Kept: every account and subscription, instruments, message templates, settings, devices, compliance
  * approvals, and the whole audit log, which also gets an entry for this reset. Trade references and event
@@ -32,6 +32,7 @@ export const CLEARED_TABLES = [
   'outbox_events',
   'user_hidden_items',
   'trade_archives',
+  'trade_deletions',
   'trade_removals',
   'trade_public_unlistings',
   'trade_execution_records',

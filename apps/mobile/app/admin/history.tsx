@@ -40,8 +40,8 @@ function isoDaysAgo(days: number): string {
 
 /**
  * Tidying the subscribers' Signals list. Only finished trades can be archived; they stay in History with
- * every update. Published trades are never deleted, because the history of what was sent must stay
- * complete and honest.
+ * every update. Archiving never deletes anything: only the Master Admin can delete a trade, and even then it is kept
+ * so it can be restored.
  */
 export default function ManageHistory() {
   const c = useColors();
@@ -157,7 +157,7 @@ export default function ManageHistory() {
         }}
         ListHeaderComponent={
           <View style={styles.header}>
-            <Notice tone="neutral" icon="shield-checkmark-outline" title="Nothing published is deleted">
+            <Notice tone="neutral" icon="shield-checkmark-outline" title="Archiving deletes nothing">
               Archiving moves finished trades out of the subscribers' Signals list. Each keeps its full timeline in
               History. Live trades cannot be archived.
             </Notice>

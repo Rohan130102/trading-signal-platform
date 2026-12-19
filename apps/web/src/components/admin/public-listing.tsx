@@ -8,15 +8,18 @@ import { toast } from 'sonner';
 import { Button, Dialog, Field, FormError, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
+import { useMe } from '@/lib/session';
 
 const FINISHED = ['CLOSED', 'CANCELLED', 'EXPIRED'];
 
 /**
- * Whether this trade is on the list of signals on the public About Us page, and the control to take it off or put
- * it back. Any administrator. Trial trades never appear there, so they get nothing.
+ * Whether this trade is on the public About Us page, and, for the Master Admin, the control to take it off or put it
+ * back. The page counts exactly what it lists, so a trade off it is in none of its figures. Other administrators see
+ * where it stands only. Trial trades never appear there, so they get nothing.
  */
 export function PublicListing({ trade }: { trade: AdminTradeDetail }) {
   const client = useQueryClient();
+  const master = useMe().data?.isMasterAdmin === true;
   const [open, setOpen] = useState(false);
   const relist = useMutation({
     mutationFn: () => api.post('/admin/public-record/relist', { tradeId: trade.id }),
@@ -34,28 +37,34 @@ export function PublicListing({ trade }: { trade: AdminTradeDetail }) {
       {off ? (
         <>
           <p className="mt-1 text-[13px] text-muted">
-            Not listed. Taken off by {off.unlistedBy} on {formatDateTime(off.unlistedAt)}:{' '}
-            <span className="text-text">“{off.reason}”</span>. Still counted in every figure there.
+            Not listed or counted. Taken off by {off.unlistedBy} on {formatDateTime(off.unlistedAt)}:{' '}
+            <span className="text-text">“{off.reason}”</span>.
           </p>
-          <Button
-            size="sm"
-            className="mt-2 w-full justify-start"
-            loading={relist.isPending}
-            onClick={() => relist.mutate()}
-          >
-            <ListPlus className="size-4" aria-hidden /> List on About Us again
-          </Button>
+          {master && (
+            <Button
+              size="sm"
+              className="mt-2 w-full justify-start"
+              loading={relist.isPending}
+              onClick={() => relist.mutate()}
+            >
+              <ListPlus className="size-4" aria-hidden /> Put back on About Us
+            </Button>
+          )}
         </>
+      ) : trade.removal ? (
+        <p className="mt-1 text-[13px] text-muted">Not listed or counted while it is off subscriber screens.</p>
       ) : (
         <>
           <p className="mt-1 text-[13px] text-muted">
             {FINISHED.includes(trade.status)
-              ? 'Listed with the other finished signals.'
-              : 'It will be listed by itself when it finishes.'}
+              ? 'Listed and counted with the other finished signals.'
+              : 'It will be listed and counted by itself when it finishes.'}
           </p>
-          <Button variant="secondary" size="sm" className="mt-2 w-full justify-start" onClick={() => setOpen(true)}>
-            <ListX className="size-4" aria-hidden /> Remove from About Us
-          </Button>
+          {master && (
+            <Button variant="secondary" size="sm" className="mt-2 w-full justify-start" onClick={() => setOpen(true)}>
+              <ListX className="size-4" aria-hidden /> Remove from About Us
+            </Button>
+          )}
         </>
       )}
       {open && <UnlistDialog trade={trade} onClose={() => setOpen(false)} />}
@@ -83,11 +92,10 @@ function UnlistDialog({ trade, onClose }: { trade: AdminTradeDetail; onClose: ()
     >
       <div className="flex flex-col gap-4">
         <ul className="flex flex-col gap-1.5 text-[13px] text-muted">
-          <li>Visitors to the About Us page no longer see it in the list of signals.</li>
           <li className="font-medium text-text">
-            Every figure on that page keeps counting it. Leaving out a losing trade never improves the results.
+            Visitors to the About Us page no longer see it, and no figure there counts it.
           </li>
-          <li>Subscribers still see it as before. You can list it again at any time.</li>
+          <li>Subscribers still see it as before. You can put it back at any time.</li>
           <li>Your name, the reason and the trade’s outcome are written to the audit log.</li>
         </ul>
         <Field label="Reason" required hint="At least 5 characters. Kept in the audit log.">

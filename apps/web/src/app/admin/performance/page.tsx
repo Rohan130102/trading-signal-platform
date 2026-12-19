@@ -230,8 +230,8 @@ export default function PerformancePage() {
                             <NetRoi returns={t.returns} className="text-xs" />
                           </span>
                         </span>
-                        <span className="num flex items-center gap-2 text-xs text-muted">
-                          <span className="truncate">
+                        <span className="num flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                          <span>
                             {formatPrice(t, t.entryLow)}
                             {t.exit ? ` → ${formatPrice(t, t.exit)}` : ''}
                           </span>

@@ -198,10 +198,12 @@ export interface AdminTradeDetail extends Omit<TradeSummary, never> {
   contractMultiplier: string | null;
   tickSize: string;
   archivedAt: string | null;
-  /** Taken off subscriber screens by the Master Admin. Still counted in performance figures. */
+  /** Taken off subscriber screens by the Master Admin. No longer counted in any performance figure. */
   removal: { removedAt: string; removedBy: string; reason: string } | null;
-  /** Taken off the list on the public About Us page by an administrator. Still counted in every public figure. */
+  /** Taken off the public About Us page by the Master Admin: neither listed nor counted there. */
   publicUnlisting: { unlistedAt: string; unlistedBy: string; reason: string } | null;
+  /** Deleted by the Master Admin. Only the Master Admin can open a deleted trade, to restore it. */
+  deletion: { deletedAt: string; deletedBy: string; reason: string } | null;
 }
 
 export interface SubscriptionView {
@@ -313,16 +315,15 @@ export interface AverageReturn {
 
 export interface PublicPerformanceResponse extends PerformanceSummary {
   measurementPeriod: { from: string | null; to: string | null };
+  /** Every finished trade these figures count, newest first: the page counts exactly what it lists. */
   records: PublicTradeRecord[];
-  /** Finished trades in these figures that an administrator took off the list. Counted, just not listed. */
-  unlisted: number;
   /** Wins, losses and breakevens per week or month, by the desk's calendar. Adds up to `results`. */
   timeline: ResultsTimeline;
   /** Buy signals, then sell signals; only directions with signals. Counts only: groups mix instruments. */
   byDirection: GroupResults[];
   /** Scalping, intraday, swing, then trades from before types existed (key null); only types with signals. */
   byTradeType: GroupResults[];
-  /** A running total of points for each instrument, each in its own points. Unlisted trades' steps carry no ref. */
+  /** A running total of points for each instrument, each in its own points. */
   runningByInstrument: InstrumentRunningTotal[];
   /** Net returns per trade: averages, counts after charges, best and worst, with their coverage. */
   returns: ReturnsSummary;

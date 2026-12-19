@@ -14,9 +14,9 @@ interface Actor {
 /**
  * The Master Admin taking finished trades off every subscriber screen: Signals, History, Alerts and the trade
  * page, on the web and in the app. Nothing is deleted. Administrators still see the trade, marked removed; its
- * events and exits stay exactly as recorded; the audit log keeps who removed it, why, and its outcome; and every
- * performance figure keeps counting it, so taking a losing trade away can never make the results look better.
- * Live trades cannot be removed: they must be closed or cancelled first, with an alert, like any other change.
+ * events and exits stay exactly as recorded; and the audit log keeps who removed it, why, and its outcome. A removed
+ * trade no longer counts in any performance figure, here or on the About Us page. Live trades cannot be removed:
+ * they must be closed or cancelled first, with an alert, like any other change.
  */
 @Injectable()
 export class TradeRemovalService {
@@ -81,7 +81,10 @@ export class TradeRemovalService {
   async restore(tradeIds: string[], actor: Actor) {
     const ids = [...new Set(tradeIds)];
     return this.prisma.$transaction(async (tx) => {
-      const restored = await tx.tradeRemoval.deleteMany({ where: { tradeId: { in: ids } } });
+      // A deleted trade stays off subscriber screens until the deletion itself is undone.
+      const restored = await tx.tradeRemoval.deleteMany({
+        where: { tradeId: { in: ids }, trade: { deletion: { is: null } } },
+      });
       await this.audit.record(
         {
           actorId: actor.id,

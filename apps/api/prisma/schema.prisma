@@ -224,6 +224,7 @@ model User {
   tradesArchived    TradeArchive[]
   tradesRemoved     TradeRemoval[]
   tradesUnlisted    TradePublicUnlisting[]
+  tradesDeleted     TradeDeletion[]
   announcementsMade AnnouncementRecord[]        @relation("AnnouncementCreatedBy")
   announcementsEdit AnnouncementRecord[]        @relation("AnnouncementUpdatedBy")
   trialGrants       TrialGrant[]                @relation("TrialGrantUser")
@@ -433,6 +434,7 @@ model Trade {
   archive     TradeArchive?
   removal     TradeRemoval?
   unlisting   TradePublicUnlisting?
+  deletion    TradeDeletion?
   attachments TradeAttachment[]
 
   @@index([status, publishedAt(sort: Desc)])
@@ -824,8 +826,8 @@ model TradeArchive {
   @@map("trade_archives")
 }
 
-/// A finished trade the Master Admin took off every subscriber screen. Administrators still see it, and
-/// performance figures still count it.
+/// A finished trade the Master Admin took off every subscriber screen. Administrators still see it, marked removed.
+/// It no longer counts in any performance figure, here or on the About Us page.
 model TradeRemoval {
   tradeId     String   @id @map("trade_id") @db.Uuid
   removedAt   DateTime @default(now()) @map("removed_at") @db.Timestamptz(3)
@@ -838,8 +840,8 @@ model TradeRemoval {
   @@map("trade_removals")
 }
 
-/// A trade an administrator took off the list of signals on the public About Us page. It still counts in every
-/// public figure, so leaving a losing trade unlisted can never make the results look better.
+/// A trade the Master Admin took off the public About Us page: it is neither listed there nor counted in any figure
+/// on that page. Subscribers and administrators still see it as before.
 model TradePublicUnlisting {
   tradeId      String   @id @map("trade_id") @db.Uuid
   unlistedAt   DateTime @default(now()) @map("unlisted_at") @db.Timestamptz(3)
@@ -850,6 +852,23 @@ model TradePublicUnlisting {
   unlistedBy User  @relation(fields: [unlistedById], references: [id], onDelete: Restrict)
 
   @@map("trade_public_unlistings")
+}
+
+/// A finished trade the Master Admin deleted. Nobody sees it any more: not subscribers, not administrators, not
+/// visitors to the About Us page, and no figure counts it. The trade, its events and its exits stay in the database
+/// and the audit log keeps who deleted it, why and its outcome, so a mistake can be undone.
+model TradeDeletion {
+  tradeId            String   @id @map("trade_id") @db.Uuid
+  deletedAt          DateTime @default(now()) @map("deleted_at") @db.Timestamptz(3)
+  deletedById        String   @map("deleted_by_id") @db.Uuid
+  reason             String
+  /// Whether deleting it also took it off subscriber screens. Restoring it undoes exactly that, nothing more.
+  removedFromScreens Boolean  @map("removed_from_screens")
+
+  trade     Trade @relation(fields: [tradeId], references: [id], onDelete: Restrict)
+  deletedBy User  @relation(fields: [deletedById], references: [id], onDelete: Restrict)
+
+  @@map("trade_deletions")
 }
 
 /// Something one subscriber hid from their own lists. Nobody else is affected.

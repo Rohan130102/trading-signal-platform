@@ -1246,7 +1246,7 @@ J['admin-instruments-announcements-history'] = async () => {
   await d.back();
   await tapMore('more-history');
   await d.waitFor({ id: 'admin-history' });
-  await expectText('Nothing published is deleted');
+  await expectText('Archiving deletes nothing');
   await d.screenshot('admin-history');
   await d.back();
 };

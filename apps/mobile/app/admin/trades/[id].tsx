@@ -18,6 +18,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { DispatchStatus } from '@/admin/parts';
 import { PublicListing } from '@/admin/PublicListing';
+import { DeleteTradeSheet } from '@/admin/DeleteTrade';
 import { RemoveTradeSheet } from '@/admin/RemoveTrade';
 import { TrialPanel } from '@/admin/TrialPanel';
 import { AdminScreenshots } from '@/admin/Screenshots';
@@ -132,6 +133,7 @@ export default function AdminTrade() {
   });
   const [action, setAction] = useState<PageAction | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const master = useSession().me?.isMasterAdmin === true;
   const client = useQueryClient();
   const toast = useToast();
@@ -140,6 +142,14 @@ export default function AdminTrade() {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['admin'] });
       toast({ tone: 'success', title: 'Back on subscriber screens' });
+    },
+    onError: (error) => toast({ tone: 'error', title: 'Not restored', body: errorMessage(error) }),
+  });
+  const undelete = useMutation({
+    mutationFn: () => api.post('/admin/trade-deletions/restore', { tradeIds: [id] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['admin'] });
+      toast({ tone: 'success', title: 'Trade restored' });
     },
     onError: (error) => toast({ tone: 'error', title: 'Not restored', body: errorMessage(error) }),
   });
@@ -180,10 +190,24 @@ export default function AdminTrade() {
           </T>
           <OptionLine direction={t.direction} option={t.option} />
           {t.publishMode === 'TRIAL' && <TrialPanel trade={t} />}
-          {t.removal && (
+          {t.deletion && (
+            <View style={{ gap: space.sm }} testID="deleted-banner">
+              <Notice tone="stop" icon="trash-outline" title="Deleted">
+                {`By ${t.deletion.deletedBy}, ${formatDateTime(t.deletion.deletedAt)}: “${t.deletion.reason}”. Hidden from everyone else, and no figure counts it.`}
+              </Notice>
+              <Button
+                testID="undelete-trade"
+                label="Restore trade"
+                icon="refresh"
+                loading={undelete.isPending}
+                onPress={() => undelete.mutate()}
+              />
+            </View>
+          )}
+          {t.removal && !t.deletion && (
             <View style={{ gap: space.sm }} testID="removed-banner">
               <Notice tone="stop" icon="eye-off-outline" title="Removed from subscriber screens">
-                {`By ${t.removal.removedBy}, ${formatDateTime(t.removal.removedAt)}: “${t.removal.reason}”. Still counted in performance figures. Nothing can change until it is put back.`}
+                {`By ${t.removal.removedBy}, ${formatDateTime(t.removal.removedAt)}: “${t.removal.reason}”. Not counted in any performance figure, here or on the About Us page. Nothing can change until it is put back.`}
               </Notice>
               {master && (
                 <Button
@@ -321,7 +345,16 @@ export default function AdminTrade() {
               onPress={() => setRemoving(true)}
             />
           )}
-          <PublicListing trade={t} />
+          {master && finished && !t.deletion && (
+            <Button
+              testID="delete-trade-open"
+              label="Delete trade"
+              icon="trash-outline"
+              variant="danger"
+              onPress={() => setDeleting(true)}
+            />
+          )}
+          {!t.deletion && <PublicListing trade={t} />}
           <Button
             testID="publish-similar"
             label={`New signal on ${t.symbol}`}
@@ -335,6 +368,7 @@ export default function AdminTrade() {
             <ActionSheet key={action} trade={t} kind={action} onClose={() => setAction(null)} />
           )}
           {removing && <RemoveTradeSheet trade={t} onClose={() => setRemoving(false)} />}
+          {deleting && <DeleteTradeSheet trade={t} onClose={() => setDeleting(false)} />}
         </>
       )}
     </Screen>

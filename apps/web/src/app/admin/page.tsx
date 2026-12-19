@@ -461,7 +461,7 @@ export default function AdminDashboard() {
                   const inner = (
                     <>
                       <div className="flex items-baseline justify-between gap-3">
-                        <span className="min-w-0 truncate text-sm font-medium">{e.title}</span>
+                        <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{e.title}</span>
                         <time
                           dateTime={e.createdAt}
                           title={formatDateTime(e.createdAt)}

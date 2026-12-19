@@ -49,7 +49,10 @@ export interface PerformanceFilter {
  * results all read the same trades and closures, and the figures come from one calculation (`summarizePerformance`).
  * A closed trade appears here the moment it closes, whatever its outcome: there is no approval step for any trade.
  * Trial trades are never counted, anywhere. Regular and positional trades are measured separately.
- * On the public page an administrator may leave a trade off the list of signals; it is still in every figure.
+ * Only the Master Admin can take a trade off the record: by removing it from subscriber screens, taking it off the
+ * About Us page, or deleting it. Such a trade is then in no figure and no list here, internal or public, so the
+ * About Us page always counts exactly the signals it lists. Each of those steps is in the audit log with the
+ * trade's outcome.
  */
 @Injectable()
 export class PerformanceService {
@@ -64,6 +67,10 @@ export class PerformanceService {
       status: { not: 'DRAFT' },
       publishMode: 'LIVE',
       category: filter.category,
+      // Off the record: taken off subscriber screens, off the About Us page, or deleted.
+      removal: { is: null },
+      unlisting: { is: null },
+      deletion: { is: null },
       ...(filter.symbol ? { instrument: { symbol: filter.symbol } } : {}),
       ...(filter.tradeType ? { tradeType: filter.tradeType } : {}),
       ...(filter.direction ? { direction: filter.direction } : {}),
@@ -77,13 +84,10 @@ export class PerformanceService {
           }
         : {}),
     };
-    // Removed trades are loaded like any other: every figure counts them, so hiding a trade never improves results.
     const rows = await this.prisma.trade.findMany({
       where,
       include: {
         closures: { orderBy: { createdAt: 'asc' } },
-        removal: { select: { tradeId: true } },
-        unlisting: { select: { tradeId: true } },
         _count: { select: { events: { where: { type: 'CORRECTION' } } } },
       },
       orderBy: { publishedAt: 'asc' },
@@ -165,9 +169,7 @@ export class PerformanceService {
 
   /**
    * The same report, without money or position sizes: counts, results, points, the recorded entry and exit of each
-   * closed trade, and percentage returns per trade. Trades an administrator took off
-   * the list are left out of `records` and nowhere else: the figures are calculated from every trade, and
-   * `unlisted` says how many finished trades are counted but not listed.
+   * closed trade, and percentage returns per trade. `records` lists every finished trade the figures count.
    */
   async publicResults(filter: PerformanceFilter) {
     const { rows } = await this.load(filter);
@@ -177,9 +179,7 @@ export class PerformanceService {
     const first = rows[0]?.row.publishedAt ?? null;
     const last = rows[rows.length - 1]?.row.publishedAt ?? null;
     const finished = rows.filter(({ row }) => FINISHED.has(row.status));
-    const unlistedRefs = new Set(rows.filter(({ row }) => row.unlisting !== null).map(({ row }) => row.ref ?? ''));
     const records: PublicTradeRecord[] = finished
-      .filter(({ row }) => row.unlisting === null)
       .sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))
       .slice(0, 1000)
       .map(({ row, aggregate, finishedAt, symbol, spec, returns }) => {
@@ -208,18 +208,14 @@ export class PerformanceService {
         };
       });
     const returnsTrades = PerformanceService.returnsTrades(rows);
-    // A running total keeps every step, so it still adds up; an unlisted trade's step just carries no name.
-    const unnamed = <P extends { ref: string }>(p: P): P => (unlistedRefs.has(p.ref) ? { ...p, ref: '' } : p);
     return {
       ...summary,
-      running: summary.running?.map(unnamed) ?? null,
       measurementPeriod: { from: first?.toISOString() ?? null, to: last?.toISOString() ?? null },
       records,
-      unlisted: finished.length - finished.filter(({ row }) => row.unlisting === null).length,
       timeline: resultsTimeline(trades, tz),
       byDirection: resultsBy(trades, (t) => t.direction ?? null, ['BUY', 'SELL']),
       byTradeType: resultsBy(trades, (t) => t.tradeType ?? null, [...TRADE_TYPES, null]),
-      runningByInstrument: runningTotals(trades).map(({ symbol, points }) => ({ symbol, points: points.map(unnamed) })),
+      runningByInstrument: runningTotals(trades),
       // Net returns per trade: averages, and totals that add them up as if each trade had the same margin. Never
       // compounded.
       returns: summarizeReturns(returnsTrades),
