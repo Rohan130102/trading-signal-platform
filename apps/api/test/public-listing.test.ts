@@ -14,8 +14,8 @@ import {
   uniqueId,
 } from './helpers.js';
 
-/* Taking a trade off the list on the public About Us page, and putting it back. Every public figure keeps
- * counting it, so leaving a losing trade off the list never improves the results. */
+/* Taking a trade off the public About Us page, and putting it back. Only the Master Admin can, and the page counts
+ * exactly what it lists: a trade taken off leaves every figure, and the audit log keeps its outcome. */
 
 async function ordinaryAdmin() {
   const loginId = uniqueId('adm');
@@ -66,7 +66,7 @@ async function openRecord() {
 const refs = (body: { records: { ref: string }[] }) => body.records.map((r) => r.ref);
 
 describe('the list on the public About Us page', () => {
-  it('lists every finished trade by itself; an administrator can take one off, and every figure still counts it', async () => {
+  it('lists every finished trade by itself; the Master Admin can take one off, and it leaves every figure', async () => {
     const sub = await newSubscriber(30);
     const trade = await losingTrade();
     const gated = await openRecord();
@@ -76,56 +76,66 @@ describe('the list on the public About Us page', () => {
     expect(refs(before)).toContain(trade.ref);
     const symbolBefore = (await gated.get(`/public/performance?symbol=${encodeURIComponent(trade.symbol)}`)).body;
     expect(symbolBefore.running.map((p: { ref: string }) => p.ref)).toContain(trade.ref);
+    const internalBefore = (await admin().get('/admin/performance')).body;
 
-    // Any administrator, not only the Master Admin.
-    const off = await desk.post('/admin/public-record/unlist', {
+    // Other administrators cannot: it changes the public figures.
+    const refused = await desk.post('/admin/public-record/unlist', { tradeId: trade.id, reason: 'Not on the page' });
+    expect(refused.status).toBe(403);
+    expect(refused.body.error.code).toBe('FORBIDDEN');
+
+    const off = await admin().post('/admin/public-record/unlist', {
       tradeId: trade.id,
       reason: 'Published by mistake during setup',
     });
     expect(off.status).toBe(200);
     expect(off.body).toEqual({ unlisted: true });
 
+    // Neither listed nor counted: the page counts exactly what it lists.
     const after = (await gated.get('/public/performance')).body;
     expect(refs(after)).not.toContain(trade.ref);
-    expect(after.unlisted).toBe(before.unlisted + 1);
-    // Every figure is unchanged: the losing trade is still counted.
-    expect(after.counts).toEqual(before.counts);
-    expect(after.results).toEqual(before.results);
-    expect(after.instruments).toEqual(before.instruments);
+    expect(after).not.toHaveProperty('unlisted');
+    expect(after.counts.total).toBe(before.counts.total - 1);
+    expect(after.results.losses).toBe(before.results.losses - 1);
     const symbolAfter = (await gated.get(`/public/performance?symbol=${encodeURIComponent(trade.symbol)}`)).body;
-    expect(symbolAfter.running).toHaveLength(symbolBefore.running.length);
-    expect(symbolAfter.running.at(-1).total).toBe(symbolBefore.running.at(-1).total);
+    expect(symbolAfter.running).toHaveLength(symbolBefore.running.length - 1);
     expect(symbolAfter.running.map((p: { ref: string }) => p.ref)).not.toContain(trade.ref);
+    // Administrators' figures are the same figures.
+    const internalAfter = (await admin().get('/admin/performance')).body;
+    expect(internalAfter.counts.total).toBe(internalBefore.counts.total - 1);
 
-    // Nothing changes for subscribers or for the internal figures.
+    // Subscribers still see it, and so do administrators, marked.
     expect((await sub.client.get(`/trades/${trade.id}`)).status).toBe(200);
-    const detail = (await admin().get(`/admin/trades/${trade.id}`)).body;
+    const detail = (await desk.get(`/admin/trades/${trade.id}`)).body;
     expect(detail.publicUnlisting).toMatchObject({
-      unlistedBy: 'Desk Admin',
+      unlistedBy: 'Root Admin',
       reason: 'Published by mistake during setup',
       unlistedAt: expect.any(String),
     });
     expect(detail.removal).toBeNull();
 
-    // The audit log names the trade and its losing outcome.
+    // The audit log names the trade and its losing outcome, for the Master Admin.
     const entry = (await admin().get('/admin/audit?action=TRADE_UNLISTED_FROM_PUBLIC_RECORD')).body.entries[0];
     expect(entry).toMatchObject({ targetId: trade.id });
     expect(entry.metadata).toMatchObject({ ref: trade.ref, status: 'CLOSED', outcome: 'LOSS' });
 
-    const twice = await desk.post('/admin/public-record/unlist', { tradeId: trade.id, reason: 'Second attempt here' });
+    const twice = await admin().post('/admin/public-record/unlist', { tradeId: trade.id, reason: 'Second attempt' });
     expect(twice.status).toBe(409);
     expect(twice.body.error.code).toBe('ALREADY_UNLISTED');
 
-    // And it goes back on the list.
-    expect((await desk.post('/admin/public-record/relist', { tradeId: trade.id })).body).toEqual({ unlisted: false });
+    // And it goes back on the page, counted again.
+    expect((await desk.post('/admin/public-record/relist', { tradeId: trade.id })).status).toBe(403);
+    expect((await admin().post('/admin/public-record/relist', { tradeId: trade.id })).body).toEqual({
+      unlisted: false,
+    });
     const restored = (await gated.get('/public/performance')).body;
     expect(refs(restored)).toContain(trade.ref);
-    expect(restored.unlisted).toBe(before.unlisted);
+    expect(restored.counts).toEqual(before.counts);
+    expect(restored.results).toEqual(before.results);
     expect((await admin().get(`/admin/trades/${trade.id}`)).body.publicUnlisting).toBeNull();
     expect((await admin().get('/admin/audit?action=TRADE_RELISTED_ON_PUBLIC_RECORD')).body.entries[0]).toMatchObject({
       targetId: trade.id,
     });
-    expect((await desk.post('/admin/public-record/relist', { tradeId: trade.id })).status).toBe(409);
+    expect((await admin().post('/admin/public-record/relist', { tradeId: trade.id })).status).toBe(409);
   });
 
   it('can leave out a trade before it finishes; it then never appears', async () => {
@@ -148,12 +158,13 @@ describe('the list on the public About Us page', () => {
     ).toBe(201);
     const after = (await gated.get('/public/performance')).body;
     expect(refs(after)).not.toContain(trade.ref);
-    expect(after.unlisted).toBe(before.unlisted + 1);
-    expect(after.counts.closed).toBe(before.counts.closed + 1);
-    expect(after.results.wins).toBe(before.results.wins + 1);
+    // Its close changes no figure either.
+    expect(after.counts.closed).toBe(before.counts.closed);
+    expect(after.results.wins).toBe(before.results.wins);
+    await admin().post('/admin/public-record/relist', { tradeId: trade.id });
   });
 
-  it('needs an administrator, a reason and a live trade', async () => {
+  it('needs the Master Admin, a reason and a live trade', async () => {
     const trade = await losingTrade();
     const sub = await newSubscriber(30);
     const body = { tradeId: trade.id, reason: 'Published by mistake' };
@@ -235,7 +246,7 @@ describe('charts and filters on the public About Us page', () => {
     expect(line?.points).toEqual(symbol.body.running);
     expect(line?.points.map((p) => p.ref)).toContain(loss.ref);
 
-    // A trade taken off the list keeps its step but loses its name, here too.
+    // A trade taken off the page leaves every chart too, and the charts still add up.
     expect(
       (await admin().post('/admin/public-record/unlist', { tradeId: loss.id, reason: 'Testing the charts' })).status,
     ).toBe(200);
@@ -243,10 +254,14 @@ describe('charts and filters on the public About Us page', () => {
     const after = (unlisted.runningByInstrument as { symbol: string; points: { ref: string; total: string }[] }[]).find(
       (r) => r.symbol === loss.symbol,
     );
-    expect(after?.points).toHaveLength(line?.points.length ?? -1);
-    expect(after?.points.map((p) => p.ref)).not.toContain(loss.ref);
-    expect(unlisted.timeline).toEqual(all.timeline);
-    expect(unlisted.byDirection).toEqual(all.byDirection);
+    expect(after?.points ?? []).toHaveLength((line?.points.length ?? 0) - 1);
+    expect((after?.points ?? []).map((p) => p.ref)).not.toContain(loss.ref);
+    expect(unlisted.results.losses).toBe(all.results.losses - 1);
+    const sumAfter = (k: keyof Omit<Bucket, 'start'>) =>
+      (unlisted.timeline.buckets as Bucket[]).reduce((a, b) => a + b[k], 0);
+    expect(sumAfter('losses')).toBe(unlisted.results.losses);
+    expect((unlisted.byDirection as Group[]).reduce((a, g) => a + g.losses, 0)).toBe(unlisted.results.losses);
+    await admin().post('/admin/public-record/relist', { tradeId: loss.id });
 
     // The direction filter narrows every figure to that direction's signals.
     const sells = (await gated.get('/public/performance?direction=SELL')).body;

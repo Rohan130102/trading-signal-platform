@@ -514,6 +514,8 @@ export const historyQuery = z.object({
   archived: z.enum(['ANY', 'ARCHIVED', 'NOT_ARCHIVED']).default('ANY'),
   /** Administrators only: REMOVED lists what the Master Admin took off subscriber screens. */
   removed: z.enum(['ANY', 'REMOVED', 'NOT_REMOVED']).default('ANY'),
+  /** Master Admin only: DELETED lists deleted trades, and nothing else. Everyone else never sees them. */
+  deleted: z.enum(['NOT_DELETED', 'DELETED']).default('NOT_DELETED'),
   from: localDate.optional(),
   to: localDate.optional(),
   page: z.coerce.number().int().min(1).default(1),

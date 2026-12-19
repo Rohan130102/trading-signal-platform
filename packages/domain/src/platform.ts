@@ -187,9 +187,22 @@ export const restoreRemovedTradesSchema = z.strictObject({
   tradeIds: z.array(z.uuid()).min(1).max(200),
 });
 
+/** Typed by the Master Admin, so a deletion is never one stray tap. */
+export const DELETE_CONFIRMATION = 'DELETE';
+export const deleteTradesSchema = z.strictObject({
+  tradeIds: z.array(z.uuid()).min(1).max(200),
+  /** What the Master Admin saw and confirmed. The request fails if the selection changed meanwhile. */
+  expectedCount: z.number().int().min(1).max(200),
+  reason: z.string().trim().min(5, 'Say why, in at least 5 characters').max(500),
+  confirm: z.literal(DELETE_CONFIRMATION, { error: `Type ${DELETE_CONFIRMATION} to confirm` }),
+});
+export const restoreDeletedTradesSchema = z.strictObject({
+  tradeIds: z.array(z.uuid()).min(1).max(200),
+});
+
 /**
- * Any administrator may take a trade off the list on the public About Us page, and put it back. The trade keeps
- * counting in every public figure, and the page says how many trades are counted but not listed.
+ * The Master Admin may take a trade off the public About Us page, and put it back. A trade off the page is neither
+ * listed there nor counted in any of its figures: the page counts exactly what it lists.
  */
 export const unlistPublicTradeSchema = z.strictObject({
   tradeId: z.uuid(),

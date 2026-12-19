@@ -90,6 +90,8 @@ export class AudienceService {
       AND: [
         { publishMode: 'LIVE' },
         { removal: { is: null } },
+        // Deleting a trade also removes it, so this is a second lock on the same door.
+        { deletion: { is: null } },
         ...(periods ? [{ OR: AudienceService.ranges('publishedAt', periods) as Prisma.TradeWhereInput[] }] : []),
       ],
     };
@@ -102,7 +104,7 @@ export class AudienceService {
   eventWhere(periods: Periods): Prisma.SignalEventWhereInput {
     return {
       AND: [
-        { OR: [{ tradeId: null }, { trade: { publishMode: 'LIVE', removal: { is: null } } }] },
+        { OR: [{ tradeId: null }, { trade: { publishMode: 'LIVE', removal: { is: null }, deletion: { is: null } } }] },
         ...(periods
           ? [
               { OR: AudienceService.ranges('createdAt', periods) as Prisma.SignalEventWhereInput[] },
@@ -166,9 +168,10 @@ export class AudienceService {
       SELECT u.id, (
         SELECT count(*) FROM signal_events e
         LEFT JOIN trade_removals tr ON tr.trade_id = e.trade_id
+        LEFT JOIN trade_deletions td ON td.trade_id = e.trade_id
         LEFT JOIN trades tt ON tt.id = e.trade_id
         WHERE e.broadcast AND e.seq > u.last_read_seq
-          AND tr.trade_id IS NULL
+          AND tr.trade_id IS NULL AND td.trade_id IS NULL
           AND (tt.id IS NULL OR tt.publish_mode = 'LIVE')
           AND (
             u.id = ANY(${unrestricted}::uuid[])

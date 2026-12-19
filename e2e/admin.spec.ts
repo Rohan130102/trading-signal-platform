@@ -454,22 +454,50 @@ test('publish similar carries instrument and direction, never old prices', async
   await expect(page.getByLabel('Entry price')).toHaveValue('');
 });
 
-test('a finished trade can be taken off the About Us list and put back', async ({ page }) => {
+test('a finished trade can be taken off the About Us page and put back', async ({ page }) => {
   const api = await adminApi();
   const trade = await actViaApi(api, await publishViaApi(api), 'CANCEL', { comment: 'Never triggered' });
   await page.goto(`/admin/trades/${trade.id}`);
   const listing = page.getByTestId('public-listing');
-  await expect(listing.getByText('Listed with the other finished signals.')).toBeVisible();
+  await expect(listing.getByText('Listed and counted with the other finished signals.')).toBeVisible();
   await listing.getByRole('button', { name: 'Remove from About Us' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText(/Every figure on that page keeps counting it/)).toBeVisible();
+  await expect(dialog.getByText(/no figure there counts it/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Remove from About Us' })).toBeDisabled();
   await dialog.getByLabel('Reason').fill('Published by mistake during setup');
   await dialog.getByRole('button', { name: 'Remove from About Us' }).click();
-  await expect(listing.getByText(/Not listed\. Taken off by/)).toBeVisible();
+  await expect(listing.getByText(/Not listed or counted\. Taken off by/)).toBeVisible();
   await expect(listing.getByText(/Published by mistake during setup/)).toBeVisible();
-  await listing.getByRole('button', { name: 'List on About Us again' }).click();
-  await expect(listing.getByText('Listed with the other finished signals.')).toBeVisible();
+  await listing.getByRole('button', { name: 'Put back on About Us' }).click();
+  await expect(listing.getByText('Listed and counted with the other finished signals.')).toBeVisible();
+});
+
+test('the Master Admin deletes a finished trade and can restore it', async ({ page }) => {
+  const api = await adminApi();
+  const trade = await actViaApi(api, await publishViaApi(api), 'CANCEL', { comment: 'Test published as live' });
+  await page.goto(`/admin/trades/${trade.id}`);
+  await page.getByRole('button', { name: 'Delete trade' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete this trade?' });
+  await expect(dialog.getByText(/No figure counts it/)).toBeVisible();
+  const confirm = dialog.getByRole('button', { name: 'Delete trade' });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel('Reason').fill('Test trade published as live');
+  await dialog.getByLabel('Type DELETE to confirm').fill('DELETE');
+  await confirm.click();
+  const banner = page.getByRole('status').filter({ hasText: 'Deleted by' });
+  await expect(banner).toContainText('Test trade published as live');
+
+  // Gone from the ordinary list; only the Master Admin's Deleted view has it.
+  await page.goto(`/admin/trades?status=ALL&q=${trade.ref}`);
+  await expect(page.getByText('No trades match')).toBeVisible();
+  await page.goto(`/admin/trades?status=ALL&deleted=DELETED&q=${trade.ref}`);
+  await expect(page.getByText(trade.ref, { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Deleted', { exact: true }).first()).toBeVisible();
+
+  await page.goto(`/admin/trades/${trade.id}`);
+  await banner.getByRole('button', { name: 'Restore trade' }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Delete trade' })).toBeVisible();
 });
 
 test('a later administrator sign-in asks for a code', async ({ browser }) => {

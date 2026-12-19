@@ -92,7 +92,7 @@ export class AdminTradesController {
     @ZBody(publishSignalSchema) body: z.infer<typeof publishSignalSchema>,
   ) {
     const result = await this.trades.publish(body, { id: auth.user.id, requestId });
-    return { ...result, trade: await this.queries.adminDetail(result.tradeId) };
+    return { ...result, trade: await this.queries.adminDetail(result.tradeId, { master: auth.user.isMasterAdmin }) };
   }
 
   @Get('drafts')
@@ -132,14 +132,19 @@ export class AdminTradesController {
 
   @Get('trades')
   @Summary('All published trades, including internal results')
-  list(@ZQuery(adminTradesQuery) query: z.infer<typeof adminTradesQuery>) {
-    return this.queries.adminList({ ...query, live: query.live === undefined ? undefined : query.live === 'true' });
+  list(@Auth() auth: AuthContext, @ZQuery(adminTradesQuery) query: z.infer<typeof adminTradesQuery>) {
+    return this.queries.adminList({
+      ...query,
+      // Deleted trades exist only for the Master Admin. Anyone else asking gets the ordinary list.
+      deleted: auth.user.isMasterAdmin ? query.deleted : 'NOT_DELETED',
+      live: query.live === undefined ? undefined : query.live === 'true',
+    });
   }
 
   @Get('trades/:id')
   @Summary('A trade with events, delivery status, exits and allowed actions')
-  detail(@Param('id', ParseUUIDPipe) id: string) {
-    return this.queries.adminDetail(id);
+  detail(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.queries.adminDetail(id, { master: auth.user.isMasterAdmin });
   }
 
   @Post('trades/:id/events')
@@ -151,6 +156,9 @@ export class AdminTradesController {
     @ZBody(tradeCommandSchema) body: TradeCommand,
   ) {
     const result = await this.trades.execute(id, body, { id: auth.user.id, requestId });
-    return { replayed: result.replayed, trade: await this.queries.adminDetail(id) };
+    return {
+      replayed: result.replayed,
+      trade: await this.queries.adminDetail(id, { master: auth.user.isMasterAdmin }),
+    };
   }
 }

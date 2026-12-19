@@ -65,7 +65,7 @@ export function RemoveTradesDialog({
           </li>
           <li>Nothing is deleted. Administrators still see it, marked removed, and you can put it back.</li>
           <li className="font-medium text-text">
-            Performance figures keep counting it, so removing a losing trade never improves the results.
+            It stops counting in every figure: the About Us page and Performance.
           </li>
           <li>Your name, the reason and the trade’s outcome are written to the audit log.</li>
         </ul>

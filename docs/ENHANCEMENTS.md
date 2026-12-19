@@ -214,7 +214,8 @@ nothing has been deployed.
 
 The new figures come from the same trades and the same calculation as before (`resultsTimeline`, `resultsBy` and
 `runningTotals` in the shared domain package, exact decimals), and the API test checks that every chart adds up to the
-record's own counts. Trades left off the list still count in every chart. With the public record switched off, the page
+record's own counts. Since 2026-12-20, trades taken off the record are in no chart and no figure: the page counts
+exactly what it lists. With the public record switched off, the page
 still shows no figure, and the scoring section and record questions are hidden too.
 
 Not done here: no member testimonials (quotes from real members would need their consent first), nothing has been

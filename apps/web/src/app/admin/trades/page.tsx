@@ -23,6 +23,7 @@ import Link from 'next/link';
 import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
 import { ActivateButton, AwaitingActions } from '@/components/admin/quick-activate';
+import { canDelete, DeleteTradesDialog, useRestoreDeleted } from '@/components/admin/delete-trades';
 import { canRemove, RemoveTradesDialog, useRestoreTrades } from '@/components/admin/remove-trades';
 import { FilterChip } from '@/components/filter-chip';
 import { InstrumentPicker } from '@/components/instrument-picker';
@@ -57,7 +58,12 @@ import { useMediaQuery } from '@/lib/media';
 import { useMe } from '@/lib/session';
 import { useUrlFilters } from '@/lib/url-filters';
 
-type Row = TradeSummary & { aggregate: TradeAggregate | null; archivedAt: string | null; removedAt: string | null };
+type Row = TradeSummary & {
+  aggregate: TradeAggregate | null;
+  archivedAt: string | null;
+  removedAt: string | null;
+  deletedAt: string | null;
+};
 
 interface Result {
   trades: Row[];
@@ -70,6 +76,8 @@ type StateFilter = TradeStatus | 'LIVE' | 'ALL';
 type Mode = PublishMode | 'ANY';
 type ArchiveFilter = 'ANY' | 'ARCHIVED' | 'NOT_ARCHIVED';
 type ScreensFilter = 'ANY' | 'REMOVED' | 'NOT_REMOVED';
+/** Master Admin only: deleted trades are listed on their own, never mixed with the rest. */
+type DeletedFilter = 'NOT_DELETED' | 'DELETED';
 
 /** What the list shows on arrival: everything live now. Kept in the address when changed. */
 const INITIAL = {
@@ -81,6 +89,7 @@ const INITIAL = {
   mode: 'ANY' as Mode,
   archived: 'ANY' as ArchiveFilter,
   removed: 'ANY' as ScreensFilter,
+  deleted: 'NOT_DELETED' as DeletedFilter,
   page: '1',
 };
 const EVERYTHING = { ...INITIAL, status: 'ALL' as StateFilter };
@@ -118,7 +127,11 @@ function Marks({ trade }: { trade: Row }) {
   return (
     <>
       {trade.archivedAt && <Badge>Archived</Badge>}
-      {trade.removedAt && <Badge tone="stop">Removed from screens</Badge>}
+      {trade.deletedAt ? (
+        <Badge tone="stop">Deleted</Badge>
+      ) : (
+        trade.removedAt && <Badge tone="stop">Removed from screens</Badge>
+      )}
     </>
   );
 }
@@ -250,10 +263,14 @@ function AdminTradesPage() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [removing, setRemoving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const wide = useMediaQuery('(min-width: 1024px)');
   const master = useMe().data?.isMasterAdmin === true;
   const client = useQueryClient();
   const { q, symbol, status, tradeType, category, mode, archived, removed } = filters;
+  /** Only the Master Admin can look at deleted trades; the server ignores the filter for anyone else. */
+  const deleted: DeletedFilter = master && filters.deleted === 'DELETED' ? 'DELETED' : 'NOT_DELETED';
+  const viewingDeleted = deleted === 'DELETED';
   const page = Number(filters.page) || 1;
   /** Any change of filter starts again from page 1, with nothing selected. */
   const update = (patch: Partial<typeof INITIAL>) => {
@@ -265,7 +282,7 @@ function AdminTradesPage() {
     queryFn: () => api.get<{ instruments: InstrumentRow[] }>('/admin/instruments'),
   });
   const trades = useQuery({
-    queryKey: ['admin', 'trades', q, status, symbol, tradeType, category, mode, page, archived, removed],
+    queryKey: ['admin', 'trades', q, status, symbol, tradeType, category, mode, page, archived, removed, deleted],
     queryFn: () =>
       api.get<Result>(
         `/admin/trades${queryString({
@@ -278,6 +295,7 @@ function AdminTradesPage() {
           pageSize: 25,
           archived,
           removed,
+          deleted: viewingDeleted ? deleted : undefined,
           live: status === 'LIVE' ? 'true' : undefined,
           status: status === 'LIVE' || status === 'ALL' ? undefined : status,
         })}`,
@@ -320,11 +338,15 @@ function AdminTradesPage() {
   };
   const rows = trades.data?.trades ?? [];
   const chosen = rows.filter((t) => selected.has(t.id));
-  const allArchived = chosen.length > 0 && chosen.every((t) => t.archivedAt);
-  const allArchivable = chosen.length > 0 && chosen.every((t) => !t.archivedAt && canArchiveTrade(t.status));
-  const allRemovable = master && chosen.length > 0 && chosen.every(canRemove);
-  const allRemoved = master && chosen.length > 0 && chosen.every((t) => t.removedAt);
+  const some = chosen.length > 0 && !viewingDeleted;
+  const allArchived = some && chosen.every((t) => t.archivedAt);
+  const allArchivable = some && chosen.every((t) => !t.archivedAt && canArchiveTrade(t.status));
+  const allRemovable = master && some && chosen.every(canRemove);
+  const allRemoved = master && some && chosen.every((t) => t.removedAt);
+  const allDeletable = master && some && chosen.every(canDelete);
+  const allDeleted = master && viewingDeleted && chosen.length > 0 && chosen.every((t) => t.deletedAt);
   const putBack = useRestoreTrades(() => setSelected(new Set()));
+  const undelete = useRestoreDeleted(() => setSelected(new Set()));
   const select = (id: string) => (on: boolean) =>
     setSelected((s) => {
       const next = new Set(s);
@@ -342,13 +364,15 @@ function AdminTradesPage() {
   if (tradeType) chips.push({ label: TRADE_TYPE_LABELS[tradeType], clear: { tradeType: '' } });
   if (archived !== 'ANY') chips.push({ label: ARCHIVE_LABELS[archived], clear: { archived: 'ANY' } });
   if (removed !== 'ANY') chips.push({ label: SCREENS_LABELS[removed], clear: { removed: 'ANY' } });
+  if (viewingDeleted) chips.push({ label: 'Deleted trades', clear: { deleted: 'NOT_DELETED' } });
   const atDefaults =
     status === INITIAL.status &&
     mode === INITIAL.mode &&
     !category &&
     !tradeType &&
     archived === INITIAL.archived &&
-    removed === INITIAL.removed;
+    removed === INITIAL.removed &&
+    !viewingDeleted;
   const showingEverything = !q && !symbol && chips.length === 0;
 
   return (
@@ -428,6 +452,7 @@ function AdminTradesPage() {
                   tradeType: '',
                   archived: INITIAL.archived,
                   removed: INITIAL.removed,
+                  deleted: INITIAL.deleted,
                 })
               }
             >
@@ -506,6 +531,26 @@ function AdminTradesPage() {
               ]}
             />
           </div>
+          {master && (
+            <div>
+              <p className="mb-1.5 text-[13px] font-medium text-muted" aria-hidden>
+                Deleted trades
+              </p>
+              <Segmented<DeletedFilter>
+                label="Deleted trades"
+                value={deleted}
+                // Deleted trades are all finished, so the view starts from every state, not from "Live now".
+                onChange={(value) =>
+                  update(value === 'DELETED' ? { deleted: value, status: 'ALL' } : { deleted: value })
+                }
+                options={[
+                  { value: 'NOT_DELETED', label: 'Hidden' },
+                  { value: 'DELETED', label: 'Show only these' },
+                ]}
+              />
+              <p className="mt-1.5 text-xs text-muted">Other administrators never see deleted trades.</p>
+            </div>
+          )}
         </div>
       </Dialog>
 
@@ -544,8 +589,22 @@ function AdminTradesPage() {
               Put back on screens
             </Button>
           )}
-          {!allArchivable && !allArchived && !allRemovable && !allRemoved && (
-            <span className="text-sm text-muted">Only finished trades can be archived or removed.</span>
+          {allDeletable && (
+            <Button size="sm" variant="danger" onClick={() => setDeleting(true)}>
+              Delete
+            </Button>
+          )}
+          {allDeleted && (
+            <Button size="sm" loading={undelete.isPending} onClick={() => undelete.mutate(chosen.map((t) => t.id))}>
+              Restore
+            </Button>
+          )}
+          {!allArchivable && !allArchived && !allRemovable && !allRemoved && !allDeleted && (
+            <span className="text-sm text-muted">
+              {master
+                ? 'Only finished trades can be archived, removed or deleted.'
+                : 'Only finished trades can be archived or removed.'}
+            </span>
           )}
           <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
             Clear
@@ -558,7 +617,11 @@ function AdminTradesPage() {
         <EmptyState
           icon={<Activity className="size-5" aria-hidden />}
           title={
-            status === 'LIVE' && !q && !symbol && chips.length === 1 ? 'Nothing is live right now' : 'No trades match'
+            viewingDeleted
+              ? 'No deleted trades match'
+              : status === 'LIVE' && !q && !symbol && chips.length === 1
+                ? 'Nothing is live right now'
+                : 'No trades match'
           }
           action={showingEverything ? undefined : <Button onClick={() => update(EVERYTHING)}>Show all trades</Button>}
         />
@@ -608,8 +671,7 @@ function AdminTradesPage() {
           <Archive className="size-4 text-muted" aria-hidden /> Archive old trades
         </h2>
         <p className="mt-0.5 text-[13px] text-muted">
-          Finished trades older than this leave the Signals list. Published trades are never deleted; archived ones stay
-          in History.
+          Finished trades older than this leave the Signals list. Archived trades stay in History and can be restored.
         </p>
         <div className="mt-2.5 flex flex-wrap gap-2">
           {[30, 90, 365].map((days) => (
@@ -621,6 +683,9 @@ function AdminTradesPage() {
       </section>
       {removing && (
         <RemoveTradesDialog trades={chosen} onClose={() => setRemoving(false)} onDone={() => setSelected(new Set())} />
+      )}
+      {deleting && (
+        <DeleteTradesDialog trades={chosen} onClose={() => setDeleting(false)} onDone={() => setSelected(new Set())} />
       )}
     </>
   );

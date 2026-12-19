@@ -171,7 +171,7 @@ export function RecordList({ records }: { records: PublicTradeRecord[] }) {
         </div>
         {view !== 'ALL' && (
           <p className="text-[13px] text-muted" data-testid="list-view-note">
-            Only the list is narrowed. Every figure above still counts every signal.
+            Only the list below is narrowed. Every figure above still counts every signal in the record.
           </p>
         )}
       </div>

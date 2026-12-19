@@ -169,10 +169,25 @@ live during it; live trades are always shown). A subscriber can clear finished t
 ## Removing a trade from subscriber screens
 
 `trade_removals` holds one row per removed trade, like `trade_archives`. Only finished trades qualify, all or nothing,
-with a reason and the typed word `REMOVE`. The audit entry records who, why, and each trade's outcome. Performance
-figures, internal and public, keep counting removed trades, and the public page states how many there are, so removing a
-losing trade can never improve the results. A removed trade accepts no lifecycle action, so nothing can alert
-subscribers about a trade they cannot open, until it is put back.
+with a reason and the typed word `REMOVE`. The audit entry records who, why, and each trade's outcome. A removed trade
+is off the record: no performance figure counts it, internal or public, and the About Us page does not list it. A
+removed trade accepts no lifecycle action, so nothing can alert subscribers about a trade they cannot open, until it is
+put back.
+
+## The record, and deleting a trade
+
+Every figure (the administrators' Performance page and the public About Us page) is calculated from the same trades:
+published live trades that are not removed from subscriber screens, not taken off the About Us page and not deleted.
+Only the Master Admin can take a trade off the record, in any of those three ways, and each is in the audit log with
+the trade's outcome. The About Us page therefore counts exactly the signals it lists, and says that the desk can
+withdraw a signal.
+
+`trade_deletions` holds one row per deleted trade. Only finished trades qualify, all or nothing, with a reason and the
+typed word `DELETE`; Master Admin only. Deleting also adds a `trade_removals` row if there was none (noted in
+`removed_from_screens`), so every subscriber query that leaves removed trades out leaves deleted ones out too; the
+audience rules also check `trade_deletions` directly. Administrators' lists, trade pages and dashboard leave deleted
+trades out; the Master Admin alone can list them (`deleted=DELETED`) and open one, to restore it. Nothing is erased:
+the trade, its events and exits stay, and restoring deletes the row and only the removal that deleting added.
 
 ## Sign-up, subscriptions and trials
 
