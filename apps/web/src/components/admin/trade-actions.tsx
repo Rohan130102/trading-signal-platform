@@ -26,6 +26,7 @@ import {
   validateSignalLevels,
   followEntryCorrection,
   targetOffset,
+  tradeName,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useMemo, useState } from 'react';
@@ -185,12 +186,13 @@ export function ActionDialog({ trade, kind, targetIndex, onClose, quick }: Props
   return (
     <Dialog
       open
+      sheet
       onOpenChange={(open) => !open && onClose()}
       title={TITLES[kind]}
       wide={kind === 'CLOSE' || kind === 'BOOK_PARTIAL' || kind === 'CORRECT'}
       description={
         <>
-          {trade.direction} {trade.symbol} · <span className="num">{trade.ref}</span>
+          {trade.direction} {tradeName(trade)} · <span className="num">{trade.ref}</span>
           {trade.stopLoss !== null && (
             <>
               {' '}
@@ -230,8 +232,9 @@ function Actions({
   note?: ReactNode;
 }) {
   const hideError = error instanceof ApiError && (error.code === 'WIDENS_RISK' || error.code === 'STALE_VERSION');
+  // Kept at the bottom of the dialog while the form scrolls, so sending never needs a scroll to find.
   return (
-    <>
+    <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-col gap-2 border-t border-line bg-surface px-5 py-3">
       {!hideError && <FormError error={error} />}
       {note && <p className="text-xs text-subtle">{note}</p>}
       <Button
@@ -244,7 +247,7 @@ function Actions({
       >
         {label}
       </Button>
-    </>
+    </div>
   );
 }
 

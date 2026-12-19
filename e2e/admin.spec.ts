@@ -81,8 +81,10 @@ test('complete administrator journey', async ({ page, browser }) => {
     await page.getByRole('button', { name: 'Update SL / Trail SL' }).click();
     await page.getByLabel('New stop-loss').fill(String(entry + 50));
     await page.getByRole('button', { name: 'Update SL and notify' }).click();
-    await expect(page.getByText('Current stop-loss')).toBeVisible();
-    await expect(page.getByText(`Original ${price(entry - 180)}`)).toBeVisible();
+    const stop = page.getByRole('region', { name: 'Current stop-loss' });
+    await expect(stop.getByText(price(entry + 50))).toBeVisible();
+    await expect(stop.getByText('Original', { exact: true })).toBeVisible();
+    await expect(stop.getByText(price(entry - 180))).toBeVisible();
     await expect(page.getByRole('heading', { name: /SL Updated/ })).toBeVisible();
     await expect(page.getByText('By Owner Admin').first()).toBeVisible();
   });
