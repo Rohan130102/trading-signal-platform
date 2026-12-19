@@ -9,6 +9,7 @@ import {
   type FinancialTerms,
   formatExpiry,
   formatRoi,
+  leveragedBrokerageImpactPct,
   monthlyReturns,
   optionStrategyLabel,
   type ReturnsInput,
@@ -131,6 +132,20 @@ describe('leveraged price movement: the examples the desk specified', () => {
     const split = terms({ ...BTC, brokerageRoundTripPct: null, brokerageEntryPct: '0.03', brokerageExitPct: '0.04' });
     expect(combinedBrokeragePct(split)?.toString()).toBe('0.07');
     expect(computeTradeReturns(closed(split, 'BUY', '50000', '50200')).netRoiPct).toBe('56.1');
+  });
+
+  it('the instrument preview shows the same brokerage impact the engine subtracts: 170x at 0.07% is 11.90', () => {
+    const split = terms({ ...BTC, brokerageRoundTripPct: null, brokerageEntryPct: '0.03', brokerageExitPct: '0.04' });
+    for (const config of [BTC, GOLD, split]) {
+      const engine = computeTradeReturns(closed(config, 'BUY', '50000', '50200')).brokerageImpactPct;
+      expect(leveragedBrokerageImpactPct(config)?.toString()).toBe(engine);
+    }
+    expect(leveragedBrokerageImpactPct(BTC)?.toFixed(2)).toBe('11.90');
+    expect(leveragedBrokerageImpactPct(GOLD)?.toFixed(2)).toBe('2.00');
+    // Missing pieces mean no figure, never zero.
+    expect(leveragedBrokerageImpactPct(terms({ ...BTC, leverage: null }))).toBeNull();
+    expect(leveragedBrokerageImpactPct(terms({ ...BTC, brokerageRoundTripPct: null }))).toBeNull();
+    expect(leveragedBrokerageImpactPct(terms({ ...BTC, roiModel: 'OPTION_PREMIUM' }))).toBeNull();
   });
 
   it('weights several exits by the share each closed, and charges brokerage once for the whole position', () => {

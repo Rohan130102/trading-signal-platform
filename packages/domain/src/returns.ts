@@ -138,6 +138,18 @@ export function combinedBrokeragePct(config: FinancialConfig): Dec | null {
   return null;
 }
 
+/**
+ * What brokerage takes off every leveraged trade's return, in percentage points: the combined entry-and-exit
+ * brokerage times the reference leverage (0.07% × 170 = 11.90). The same subtraction the returns engine makes for
+ * the leveraged price-move model, on wins and losses alike. Null unless that model has both a leverage and a
+ * percentage brokerage.
+ */
+export function leveragedBrokerageImpactPct(config: FinancialConfig): Dec | null {
+  if (config.roiModel !== 'LEVERAGED_PRICE_MOVE' || config.leverage === null) return null;
+  const brokerage = combinedBrokeragePct(config);
+  return brokerage === null ? null : brokerage.times(toDec(config.leverage));
+}
+
 const MAX_LEVERAGE = new Dec(10000);
 const MAX_PERCENT = new Dec(100);
 
