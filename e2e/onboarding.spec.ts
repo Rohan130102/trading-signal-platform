@@ -107,8 +107,9 @@ test('Create Account goes details, email code, password, then contact with the t
   await expect(page.getByLabel('Last name')).toHaveValue('Rao');
   await page.getByRole('button', { name: 'Continue' }).click();
 
+  // A full code checks itself: no button press, and it is sent once.
+  await expect(page.getByRole('button', { name: 'Verify Email' })).toBeVisible();
   await page.getByLabel('Verification code').fill('123456');
-  await page.getByRole('button', { name: 'Verify Email' }).click();
   await expect(page.getByRole('heading', { name: 'Create Password' })).toBeVisible();
   await expect(page.getByText('Step 3 of 3')).toBeVisible();
   await page.getByLabel('Create password').fill('a-long-new-passphrase-42');
