@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  ACTIONS,
   type Direction,
   type DraftInput,
   type DraftRow,
@@ -42,7 +41,18 @@ import {
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
-import { ArrowDownRight, ArrowUpRight, CheckCircle2, ExternalLink, FileEdit, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronDown,
+  ExternalLink,
+  FileEdit,
+  FlaskConical,
+  Plus,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -203,7 +213,8 @@ function Composer() {
   });
 
   const [form, setForm] = useState<FormState>(EMPTY);
-  const [mode, setMode] = useState<'quick' | 'advanced'>('quick');
+  /** Commentary and template: folded away unless one is in use. */
+  const [moreOpen, setMoreOpen] = useState(false);
   const [draftRef, setDraftRef] = useState<{ id: string; version: number } | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   /** Publishing a trial for real is never one tap: this box is ticked on purpose first. */
@@ -256,8 +267,7 @@ function Composer() {
     if (saved?.form) {
       setForm({ ...EMPTY, ...saved.form });
       setDraftRef(saved.draftRef);
-      if (saved.form.custom || saved.form.commentary || saved.form.priority !== 'NORMAL' || saved.form.templateId)
-        setMode('advanced');
+      if (saved.form.commentary || saved.form.templateId) setMoreOpen(true);
       return;
     }
     const first = active.slice().sort((a, b) => {
@@ -314,7 +324,7 @@ function Composer() {
       commentary: t.commentary ?? '',
       basedOn: { id: t.id, ref: t.ref },
     });
-    if (!upcoming) setMode('advanced');
+    if (t.commentary) setMoreOpen(true);
   }, [active, instruments.data, source.data]);
 
   const set = useCallback(
@@ -397,7 +407,7 @@ function Composer() {
         sources: (d.targets?.length ?? 0) > 0 || d.stopLoss ? ['typed', 'typed', 'typed'] : [null, null, null],
       });
       setDraftRef({ id: row.id, version: row.version });
-      if ((d.targets?.length ?? 0) > 0 || d.commentary || d.templateId) setMode('advanced');
+      if (d.commentary || d.templateId) setMoreOpen(true);
       toast.success('Draft opened');
     },
     [active],
@@ -572,6 +582,31 @@ function Composer() {
     return () => window.removeEventListener('keydown', onKey);
   }, [ordered, published, reset, reviewOpen, set]);
 
+  /**
+   * Automatic levels from the instrument's distances, or prices typed by hand. Switching to manual starts from the
+   * automatic levels when there are any, so nothing has to be typed twice.
+   */
+  const setManual = (manual: boolean) => {
+    if (manual === form.custom) return;
+    if (manual && computed.auto) {
+      const [a = '', b = '', c = ''] = computed.auto.targets;
+      setForm((f) => ({
+        ...f,
+        custom: true,
+        targets: [a, b, c],
+        offsets: targetOffsets(f.entryLow, [a, b, c]),
+        sources: [a, b, c].map((t) => (t ? 'default' : null)),
+        stopLoss: computed.auto?.stopLoss ?? '',
+      }));
+    } else {
+      setForm((f) => ({
+        ...f,
+        custom: manual,
+        offsets: manual ? targetOffsets(f.entryLow, f.targets) : f.offsets,
+      }));
+    }
+  };
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (canReview) setReviewOpen(true);
@@ -649,24 +684,12 @@ function Composer() {
   return (
     <>
       <PageHeader
-        title="New signal"
+        title={trial ? 'New trial trade' : 'New signal'}
         description={
           <span className="hidden md:inline">
             Keyboard: <Kbd>1</Kbd>–<Kbd>9</Kbd> instrument, <Kbd>B</Kbd>/<Kbd>S</Kbd> direction, <Kbd>Enter</Kbd>{' '}
             review, <Kbd>Enter</Kbd> publish.
           </span>
-        }
-        action={
-          <Segmented
-            label="Composer mode"
-            value={mode}
-            onChange={setMode}
-            className="w-52"
-            options={[
-              { value: 'quick', label: 'Quick' },
-              { value: 'advanced', label: 'Advanced' },
-            ]}
-          />
         }
       />
       {(drafts.data?.drafts.length ?? 0) > 0 && (
@@ -714,6 +737,12 @@ function Composer() {
       )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+          <Destination
+            value={fields.publishMode}
+            locked={Boolean(form.basedOn)}
+            onChange={(v) => set('publishMode', v)}
+          />
+
           <Card className="flex flex-col gap-4 p-4 sm:p-5">
             <fieldset>
               <legend className="mb-1.5 text-[13px] font-medium text-muted">Instrument</legend>
@@ -738,7 +767,11 @@ function Composer() {
                         onChange={() => set('instrumentId', i.id)}
                       />
                       {i.symbol}
-                      {n < 9 && <Kbd>{n + 1}</Kbd>}
+                      {n < 9 && (
+                        <span className="max-md:hidden">
+                          <Kbd>{n + 1}</Kbd>
+                        </span>
+                      )}
                     </label>
                   );
                 })}
@@ -758,7 +791,11 @@ function Composer() {
                   value: 'BUY',
                   label: (
                     <>
-                      <ArrowUpRight className="size-5" aria-hidden /> BUY / long <Kbd>B</Kbd>
+                      <ArrowUpRight className="size-5" aria-hidden /> BUY
+                      <span className="max-[359px]:sr-only"> / long</span>{' '}
+                      <span className="max-md:hidden">
+                        <Kbd>B</Kbd>
+                      </span>
                     </>
                   ),
                   activeClassName: 'bg-buy-soft text-buy font-bold',
@@ -767,7 +804,11 @@ function Composer() {
                   value: 'SELL',
                   label: (
                     <>
-                      <ArrowDownRight className="size-5" aria-hidden /> SELL / short <Kbd>S</Kbd>
+                      <ArrowDownRight className="size-5" aria-hidden /> SELL
+                      <span className="max-[359px]:sr-only"> / short</span>{' '}
+                      <span className="max-md:hidden">
+                        <Kbd>S</Kbd>
+                      </span>
                     </>
                   ),
                   activeClassName: 'bg-sell-soft text-sell font-bold',
@@ -832,38 +873,6 @@ function Composer() {
             )}
 
             <div>
-              <div className="mb-1.5 flex items-baseline justify-between gap-3">
-                <span className="text-[13px] font-medium text-muted">Trade type</span>
-                <span className="text-xs text-subtle">{TRADE_TYPE_HINTS[form.tradeType]}</span>
-              </div>
-              <Segmented
-                label="Trade type"
-                value={form.tradeType}
-                onChange={(v) => set('tradeType', v)}
-                options={TRADE_TYPES.map((t) => ({
-                  value: t,
-                  label: TRADE_TYPE_LABELS[t],
-                  activeClassName: clsx(
-                    'bg-surface font-semibold ring-1',
-                    t === 'SCALPING' && 'text-scalping ring-scalping/50',
-                    t === 'INTRADAY' && 'text-intraday ring-intraday/50',
-                    t === 'SWING' && 'text-swing ring-swing/50',
-                  ),
-                }))}
-              />
-            </div>
-
-            <TradeFlags
-              category={form.category}
-              priority={form.priority}
-              publishMode={fields.publishMode}
-              onCategory={(v) => set('category', v)}
-              onPriority={(v) => set('priority', v)}
-              onPublishMode={(v) => set('publishMode', v)}
-              trialLocked={Boolean(form.basedOn)}
-            />
-
-            <div>
               <div className="mb-1.5 flex items-center justify-between gap-3">
                 <span className="text-[13px] font-medium text-muted" id="entry-type-label">
                   Entry
@@ -925,46 +934,31 @@ function Composer() {
 
           <Card>
             <CardHeader
-              title="Targets and stop-loss"
+              title="Stop-loss and targets"
               description={
                 computed.upcoming
                   ? 'Set when you activate the trade.'
                   : form.custom
                     ? form.sources.includes('default')
-                      ? 'Using your own prices. Targets start at the default distances from the entry; change any of them.'
-                      : 'Using your own prices.'
+                      ? 'Your own prices. Targets start at the default distances from the entry; change any of them.'
+                      : 'Your own prices. Targets keep their distance from the entry when it changes.'
                     : spec
-                      ? `Automatic: ${formatPoints(spec.defaultTargetPoints)} pts target, ${formatPoints(spec.defaultStopPoints)} pts stop. 1 pt = ${spec.pointSize} ${spec.quoteCurrency} on ${spec.symbol}.`
+                      ? `${formatPoints(spec.defaultStopPoints)} pts stop, ${formatPoints(spec.defaultTargetPoints)} pts target. 1 pt = ${spec.pointSize} ${spec.quoteCurrency} on ${spec.symbol}.`
                       : undefined
               }
               action={
-                mode === 'advanced' && !computed.upcoming ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      if (!form.custom && computed.auto) {
-                        const [a = '', b = '', c = ''] = computed.auto.targets;
-                        setForm((f) => ({
-                          ...f,
-                          custom: true,
-                          targets: [a, b, c],
-                          offsets: targetOffsets(f.entryLow, [a, b, c]),
-                          sources: [a, b, c].map((t) => (t ? 'default' : null)),
-                          stopLoss: computed.auto?.stopLoss ?? '',
-                        }));
-                      } else {
-                        setForm((f) => ({
-                          ...f,
-                          custom: !f.custom,
-                          offsets: f.custom ? f.offsets : targetOffsets(f.entryLow, f.targets),
-                        }));
-                      }
-                    }}
-                  >
-                    {form.custom ? 'Use Automatic Levels' : ACTIONS.editLevelsManually}
-                  </Button>
-                ) : undefined
+                computed.upcoming ? undefined : (
+                  <Segmented<'AUTO' | 'MANUAL'>
+                    label="Levels"
+                    value={form.custom ? 'MANUAL' : 'AUTO'}
+                    onChange={(v) => setManual(v === 'MANUAL')}
+                    className="w-52"
+                    options={[
+                      { value: 'AUTO', label: 'Automatic' },
+                      { value: 'MANUAL', label: 'Manual' },
+                    ]}
+                  />
+                )
               }
             />
             <div className="border-t border-line px-4 py-4 sm:px-5">
@@ -990,6 +984,18 @@ function Composer() {
                 <p className="text-sm text-muted">Choose a direction and enter a price, and the levels appear here.</p>
               ) : form.custom ? (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <Field label="Stop-loss" error={fieldError('stopLoss')}>
+                    {(c) => (
+                      <Input
+                        {...c}
+                        className="num font-semibold text-stop"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        value={form.stopLoss}
+                        onChange={(e) => set('stopLoss', e.target.value)}
+                      />
+                    )}
+                  </Field>
                   {Array.from({ length: MAX_TARGETS }, (_, i) => (
                     <Field key={i} label={`Target ${i + 1}`} error={fieldError(`targets.${i}`)}>
                       {(c) => (
@@ -997,38 +1003,28 @@ function Composer() {
                           {...c}
                           className="num"
                           inputMode="decimal"
+                          autoComplete="off"
                           value={form.targets[i]}
                           onChange={(e) => setTarget(i, e.target.value)}
                         />
                       )}
                     </Field>
                   ))}
-                  <Field label="Stop-loss" error={fieldError('stopLoss')}>
-                    {(c) => (
-                      <Input
-                        {...c}
-                        className="num"
-                        inputMode="decimal"
-                        value={form.stopLoss}
-                        onChange={(e) => set('stopLoss', e.target.value)}
-                      />
-                    )}
-                  </Field>
                 </div>
               ) : (
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-                  {computed.auto?.targets.map((t, i) => (
-                    <div key={i}>
-                      <dt className="text-xs text-muted">Target {i + 1}</dt>
-                      <dd className="num text-lg font-semibold">{spec ? formatPrice(spec, t) : t}</dd>
-                    </div>
-                  ))}
                   <div>
                     <dt className="text-xs text-muted">Stop-loss</dt>
                     <dd className="num text-lg font-semibold text-stop">
                       {spec ? formatPrice(spec, computed.auto?.stopLoss ?? '0') : ''}
                     </dd>
                   </div>
+                  {computed.auto?.targets.map((t, i) => (
+                    <div key={i}>
+                      <dt className="text-xs text-muted">Target {i + 1}</dt>
+                      <dd className="num text-lg font-semibold">{spec ? formatPrice(spec, t) : t}</dd>
+                    </div>
+                  ))}
                 </dl>
               )}
               {!form.custom && !computed.upcoming && computed.auto && (
@@ -1058,107 +1054,175 @@ function Composer() {
           </Card>
 
           <Card className="flex flex-col gap-4 p-4 sm:p-5">
-            {!computed.upcoming && (
-              <Labeled
-                label="Starts as"
-                hint={
-                  startsActive
-                    ? 'Active as soon as it is published. That is not a fill.'
-                    : 'Waits for entry. Activate it from the trade page when the entry is reached.'
-                }
-              >
-                <Segmented<'AWAITING_ENTRY' | 'ACTIVE'>
+            <h2 className="text-sm font-semibold">Trade style</h2>
+            <div>
+              <div className="mb-1.5 flex items-baseline justify-between gap-3">
+                <span className="text-[13px] font-medium text-muted">Trade type</span>
+                <span className="text-right text-xs text-subtle">{TRADE_TYPE_HINTS[form.tradeType]}</span>
+              </div>
+              <Segmented
+                label="Trade type"
+                value={form.tradeType}
+                onChange={(v) => set('tradeType', v)}
+                options={TRADE_TYPES.map((t) => ({
+                  value: t,
+                  label: TRADE_TYPE_LABELS[t],
+                  activeClassName: clsx(
+                    'bg-surface font-semibold ring-1',
+                    t === 'SCALPING' && 'text-scalping ring-scalping/50',
+                    t === 'INTRADAY' && 'text-intraday ring-intraday/50',
+                    t === 'SWING' && 'text-swing ring-swing/50',
+                  ),
+                }))}
+              />
+            </div>
+            <TradeFlags
+              category={form.category}
+              priority={form.priority}
+              onCategory={(v) => set('category', v)}
+              onPriority={(v) => set('priority', v)}
+            />
+          </Card>
+
+          <Card className="flex flex-col p-4 sm:p-5">
+            <h2 className="mb-4 text-sm font-semibold">Publishing</h2>
+            <div className="flex flex-col gap-4">
+              {!computed.upcoming && (
+                <Labeled
                   label="Starts as"
-                  value={startsActive ? 'ACTIVE' : 'AWAITING_ENTRY'}
-                  onChange={(v) => set('startAs', v === defaultMode ? 'DEFAULT' : v)}
-                  options={[
-                    {
-                      value: 'AWAITING_ENTRY',
-                      label: `Awaiting entry${defaultMode === 'AWAITING_ENTRY' ? ' (default)' : ''}`,
-                    },
-                    { value: 'ACTIVE', label: `Active now${defaultMode === 'ACTIVE' ? ' (default)' : ''}` },
-                  ]}
-                />
-              </Labeled>
-            )}
-            {!startsActive && (
-              <div className={clsx('grid gap-4', form.window === 'CUSTOM' && 'sm:grid-cols-2')}>
-                <Field
-                  label="Entry window"
-                  hint="If it is not activated in time, it is cancelled automatically and subscribers are told not to enter."
+                  hint={
+                    startsActive
+                      ? 'Active as soon as it is published. That is not a fill.'
+                      : 'Waits for entry. Activate it from the trade page when the entry is reached.'
+                  }
                 >
-                  {(c) => (
-                    <Select {...c} value={form.window} onChange={(e) => set('window', e.target.value)}>
-                      <option value="DEFAULT">
-                        {defaultWindow > 0 ? `${entryWindowLabel(defaultWindow)} (default)` : 'No limit (default)'}
-                      </option>
-                      {windowOptions.map((m) => (
-                        <option key={m} value={String(m)}>
-                          {entryWindowLabel(m)}
-                        </option>
-                      ))}
-                      {defaultWindow > 0 && <option value="NONE">No limit</option>}
-                      <option value="CUSTOM">Until a set time…</option>
-                    </Select>
-                  )}
-                </Field>
-                {form.window === 'CUSTOM' && (
-                  <Field label="Cancel if not active by">
+                  <Segmented<'AWAITING_ENTRY' | 'ACTIVE'>
+                    label="Starts as"
+                    value={startsActive ? 'ACTIVE' : 'AWAITING_ENTRY'}
+                    onChange={(v) => set('startAs', v === defaultMode ? 'DEFAULT' : v)}
+                    options={[
+                      {
+                        value: 'AWAITING_ENTRY',
+                        label: `Awaiting entry${defaultMode === 'AWAITING_ENTRY' ? ' (default)' : ''}`,
+                      },
+                      { value: 'ACTIVE', label: `Active now${defaultMode === 'ACTIVE' ? ' (default)' : ''}` },
+                    ]}
+                  />
+                </Labeled>
+              )}
+              {!startsActive && (
+                <div className={clsx('grid gap-4', form.window === 'CUSTOM' && 'sm:grid-cols-2')}>
+                  <Field
+                    label="Entry window"
+                    hint="If it is not activated in time, it is cancelled automatically and subscribers are told not to enter."
+                  >
                     {(c) => (
-                      <Input
+                      <Select {...c} value={form.window} onChange={(e) => set('window', e.target.value)}>
+                        <option value="DEFAULT">
+                          {defaultWindow > 0 ? `${entryWindowLabel(defaultWindow)} (default)` : 'No limit (default)'}
+                        </option>
+                        {windowOptions.map((m) => (
+                          <option key={m} value={String(m)}>
+                            {entryWindowLabel(m)}
+                          </option>
+                        ))}
+                        {defaultWindow > 0 && <option value="NONE">No limit</option>}
+                        <option value="CUSTOM">Until a set time…</option>
+                      </Select>
+                    )}
+                  </Field>
+                  {form.window === 'CUSTOM' && (
+                    <Field label="Cancel if not active by">
+                      {(c) => (
+                        <Input
+                          {...c}
+                          type="datetime-local"
+                          value={form.deadline}
+                          onChange={(e) => set('deadline', e.target.value)}
+                        />
+                      )}
+                    </Field>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="mt-4 border-t border-line pt-4">
+              <ScreenshotPicker shots={shots} onChange={setShots} />
+            </div>
+            <div className="mt-4 border-t border-line pt-3">
+              <button
+                type="button"
+                aria-expanded={moreOpen}
+                aria-controls="composer-more"
+                onClick={() => setMoreOpen((v) => !v)}
+                className="-mx-1 flex min-h-11 w-[calc(100%+0.5rem)] items-center justify-between gap-2 rounded px-1 text-left text-[13px] font-medium text-muted hover:text-text"
+              >
+                <span>
+                  Commentary and template
+                  {!moreOpen && (form.commentary.trim() || form.templateId) && (
+                    <span className="ml-1.5 text-text">· in use</span>
+                  )}
+                </span>
+                <ChevronDown className={clsx('size-4 transition-transform', moreOpen && 'rotate-180')} aria-hidden />
+              </button>
+              {moreOpen && (
+                <div id="composer-more" className="mt-2 flex flex-col gap-4">
+                  <Field
+                    label="Commentary"
+                    hint={
+                      trial
+                        ? 'Optional. Shown with the trial, to administrators only.'
+                        : 'Optional. Shown to subscribers with the signal.'
+                    }
+                  >
+                    {(c) => (
+                      <Textarea
                         {...c}
-                        type="datetime-local"
-                        value={form.deadline}
-                        onChange={(e) => set('deadline', e.target.value)}
+                        rows={2}
+                        maxLength={1000}
+                        value={form.commentary}
+                        onChange={(e) => set('commentary', e.target.value)}
                       />
                     )}
                   </Field>
-                )}
-              </div>
-            )}
-          </Card>
-
-          <Card className="p-4 sm:p-5">
-            <ScreenshotPicker shots={shots} onChange={setShots} />
-          </Card>
-
-          {mode === 'advanced' && (
-            <Card className="flex flex-col gap-4 p-4 sm:p-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Template">
-                  {(c) => (
-                    <Select {...c} value={form.templateId} onChange={(e) => set('templateId', e.target.value)}>
-                      <option value="">Automatic</option>
-                      {signalTemplates.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.favorite ? '★ ' : ''}
-                          {t.name}
-                        </option>
-                      ))}
-                    </Select>
+                  {!computed.upcoming && (
+                    <Field label="Template" hint="The wording of the alert. Automatic picks the usual one.">
+                      {(c) => (
+                        <Select {...c} value={form.templateId} onChange={(e) => set('templateId', e.target.value)}>
+                          <option value="">Automatic</option>
+                          {signalTemplates.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.favorite ? '★ ' : ''}
+                              {t.name}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
                   )}
-                </Field>
-              </div>
-              <Field label="Commentary" hint="Optional. Shown to subscribers with the signal.">
-                {(c) => (
-                  <Textarea
-                    {...c}
-                    rows={2}
-                    maxLength={1000}
-                    value={form.commentary}
-                    onChange={(e) => set('commentary', e.target.value)}
-                  />
-                )}
-              </Field>
-            </Card>
-          )}
+                </div>
+              )}
+            </div>
+          </Card>
 
           <div
             data-sticky-actions
             className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom)+8px)] z-20 flex items-center gap-2 lg:bottom-3"
           >
-            <Button type="submit" variant="primary" size="lg" disabled={!canReview} className="flex-1 shadow-float">
-              Review and publish <Kbd>Enter</Kbd>
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              disabled={!canReview}
+              className="flex-1 whitespace-normal! shadow-float"
+            >
+              <span>
+                Review<span className={clsx(trial && 'max-sm:sr-only')}> and publish</span>
+                {trial && ' trial'}
+              </span>
+              <span className="max-md:hidden">
+                <Kbd>Enter</Kbd>
+              </span>
             </Button>
             <Button
               size="lg"
@@ -1167,14 +1231,17 @@ function Composer() {
               onClick={() => saveDraft.mutate()}
               disabled={!form.instrumentId}
             >
-              Save draft
+              Save<span className="max-[359px]:sr-only"> draft</span>
             </Button>
           </div>
         </form>
 
         <aside className="flex flex-col gap-4 lg:sticky lg:top-7 lg:self-start" aria-label="Preview">
-          <Card>
-            <CardHeader title="What subscribers will see" />
+          <Card className={clsx(trial && 'border-dashed border-text/60')}>
+            <CardHeader
+              title={trial ? 'What administrators will see' : 'What subscribers will see'}
+              action={trial ? <TrialBadge trial /> : undefined}
+            />
             <div className="border-t border-line p-3">
               {previewEvent ? <FeedCard event={previewEvent} /> : <Skeleton className="h-36 w-full" />}
             </div>
@@ -1223,6 +1290,7 @@ function Composer() {
 
       <Dialog
         open={reviewOpen}
+        sheet
         onOpenChange={(open) => {
           setReviewOpen(open);
           if (!open) {
@@ -1244,8 +1312,53 @@ function Composer() {
               ? `This publishes a new live trade, with its own reference, to every active subscriber straight away. ${form.basedOn.ref} stays a trial.`
               : 'It goes to every active subscriber straight away. Later changes are shown as updates; a published signal cannot be edited silently.'
         }
+        footer={
+          <div className="flex w-full flex-col gap-2">
+            {form.basedOn && (
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line p-3 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 size-4 accent-current"
+                  checked={confirmLive}
+                  onChange={(e) => setConfirmLive(e.target.checked)}
+                />
+                <span>I mean to send this to every active subscriber as a new live trade.</span>
+              </label>
+            )}
+            <Button
+              autoFocus={!form.basedOn}
+              variant="primary"
+              size="lg"
+              className="w-full"
+              loading={publish.isPending}
+              disabled={Boolean(form.basedOn) && !confirmLive}
+              onClick={() => publish.mutate(duplicate !== null)}
+            >
+              {duplicate
+                ? 'Publish anyway'
+                : trial
+                  ? 'Publish Trial Trade'
+                  : form.basedOn
+                    ? 'Publish live trade'
+                    : 'Publish to subscribers'}
+            </Button>
+          </div>
+        }
       >
         <div className="flex flex-col gap-4">
+          <p
+            className={clsx(
+              'flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium',
+              trial ? 'border border-dashed border-text/60' : 'bg-bg',
+            )}
+          >
+            {trial ? (
+              <FlaskConical className="size-4 shrink-0" aria-hidden />
+            ) : (
+              <Users className="size-4 shrink-0" aria-hidden />
+            )}
+            {trial ? 'To administrators only, as a trial' : 'To every active subscriber, with alerts'}
+          </p>
           {previewEvent && <FeedCard event={previewEvent} />}
           {previewEvent && (
             <div className="rounded-lg bg-bg p-3">
@@ -1276,36 +1389,84 @@ function Composer() {
               goes out, so they never delay it.
             </p>
           )}
-          {form.basedOn && (
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line p-3 text-sm">
-              <input
-                type="checkbox"
-                className="mt-0.5 size-4 accent-current"
-                checked={confirmLive}
-                onChange={(e) => setConfirmLive(e.target.checked)}
-              />
-              <span>I mean to send this to every active subscriber as a new live trade.</span>
-            </label>
-          )}
-          <Button
-            autoFocus={!form.basedOn}
-            variant="primary"
-            size="lg"
-            loading={publish.isPending}
-            disabled={Boolean(form.basedOn) && !confirmLive}
-            onClick={() => publish.mutate(duplicate !== null)}
-          >
-            {duplicate
-              ? 'Publish anyway'
-              : trial
-                ? 'Publish trial'
-                : form.basedOn
-                  ? 'Publish live trade'
-                  : 'Publish now'}
-          </Button>
         </div>
       </Dialog>
     </>
+  );
+}
+
+const DESTINATIONS = [
+  { value: 'LIVE', title: 'Subscribers', note: 'Every active subscriber, with alerts', icon: Users },
+  { value: 'TRIAL', title: 'Trial', note: 'Administrators only. Never counted.', icon: FlaskConical },
+] as const;
+
+/**
+ * Where the trade goes, chosen first and shown throughout: to subscribers, or as a trial only administrators see.
+ * The server enforces who can see a trial; this only makes the choice impossible to miss.
+ */
+function Destination({
+  value,
+  locked,
+  onChange,
+}: {
+  value: PublishMode;
+  /** Publishing a trial for real: this one is live by definition. */
+  locked: boolean;
+  onChange: (value: PublishMode) => void;
+}) {
+  const trial = value === 'TRIAL';
+  return (
+    <div
+      className={clsx(
+        'rounded-2xl border p-3 sm:p-4',
+        trial ? 'border-dashed border-text/60 bg-neutral-soft' : 'border-line bg-surface',
+      )}
+    >
+      <fieldset>
+        <legend className="mb-2 text-[13px] font-medium text-muted">Publish to</legend>
+        <div className="grid grid-cols-2 gap-2">
+          {DESTINATIONS.map(({ value: option, title, note, icon: Icon }) => {
+            const on = value === option;
+            const disabled = locked && option === 'TRIAL';
+            return (
+              <label
+                key={option}
+                className={clsx(
+                  'relative flex min-h-14 select-none items-start gap-2.5 rounded-xl border px-3 py-2.5 transition-colors has-focus-visible:outline-2 has-focus-visible:outline-text',
+                  disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer',
+                  on
+                    ? option === 'TRIAL'
+                      ? 'border-dashed border-text/60 bg-surface text-text'
+                      : 'border-text bg-raised text-text'
+                    : 'border-line text-muted hover:border-line-strong hover:text-text',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="publish-to"
+                  className="sr-only"
+                  checked={on}
+                  disabled={disabled}
+                  onChange={() => onChange(option)}
+                />
+                <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold">{title}</span>
+                  <span className="block text-xs text-muted">{note}</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+      {trial && (
+        <p className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+          <TrialBadge trial />
+          Only administrators see this trade and get its alerts, marked TRIAL. It never counts in results and can never
+          become a live trade.
+        </p>
+      )}
+    </div>
   );
 }
 

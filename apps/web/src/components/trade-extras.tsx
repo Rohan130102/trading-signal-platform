@@ -243,6 +243,7 @@ export function StopPanel({
   precision,
   quoteCurrency,
   events,
+  footnote = 'Published levels for you to act on yourself. No order at any broker is placed or changed.',
 }: {
   stopLoss: string | null;
   originalStopLoss: string | null;
@@ -251,6 +252,8 @@ export function StopPanel({
   precision: number;
   quoteCurrency: string;
   events: FeedEvent[];
+  /** The line under the panel. Subscribers are told the levels are theirs to act on; administrators, who sees them. */
+  footnote?: string;
 }) {
   const [open, setOpen] = useState(false);
   if (stopLoss === null) return null;
@@ -320,9 +323,7 @@ export function StopPanel({
           )}
         </div>
       )}
-      <p className="mt-2 text-[11px] text-subtle">
-        Published levels for you to act on yourself. No order at any broker is placed or changed.
-      </p>
+      <p className="mt-2 text-[11px] text-subtle">{footnote}</p>
     </section>
   );
 }

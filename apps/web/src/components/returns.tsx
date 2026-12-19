@@ -21,6 +21,26 @@ export function roiTone(value: string | null | undefined): 'success' | 'stop' | 
   return d.greaterThan(0) ? 'success' : d.lessThan(0) ? 'stop' : undefined;
 }
 
+/** The net return as a row's headline: large, coloured by its sign, "net ROI" under it. Nothing when there is none. */
+export function RoiHeadline({ value, className }: { value: string | null | undefined; className?: string }) {
+  if (!value) return null;
+  const tone = roiTone(value);
+  return (
+    <p className={clsx('shrink-0 text-right', className)} data-testid="net-roi">
+      <span
+        className={clsx(
+          'num block text-[17px] font-semibold leading-tight',
+          tone === 'success' && 'text-success',
+          tone === 'stop' && 'text-stop',
+        )}
+      >
+        {formatRoi(value)}
+      </span>
+      <span className="block text-[11px] text-muted">net ROI</span>
+    </p>
+  );
+}
+
 /** "+56.10% net ROI", or nothing when the trade has no net return. */
 export function NetRoi({ returns, className }: { returns: TradeReturns | null | undefined; className?: string }) {
   if (!returns?.netRoiPct) return null;

@@ -91,3 +91,21 @@ describe('manual levels on the phone composer', () => {
     expect(value('custom-target-2')).toBe('3610');
   });
 });
+
+describe('where a new signal goes', () => {
+  it('asks "Publish to" first: Subscribers by default, Trial changes the title and says who sees it', async () => {
+    await wrap();
+    await screen.findByTestId('instrument-BTC/USD');
+    expect(screen.getByText('New signal')).toBeTruthy();
+    expect(screen.getByTestId('publish-to-live').props.accessibilityState).toMatchObject({ checked: true });
+    expect(screen.getByTestId('publish-to-note').props.children).toMatch(/Every active subscriber/);
+    // The Trial flag is not repeated among the trade options.
+    expect(screen.queryByTestId('flag-trial')).toBeNull();
+    expect(screen.getByTestId('flag-positional')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('publish-to-trial'));
+    expect(screen.getByText('New trial trade')).toBeTruthy();
+    expect(screen.getByTestId('publish-to-trial').props.accessibilityState).toMatchObject({ checked: true });
+    expect(screen.getByTestId('publish-to-note').props.children).toMatch(/Only administrators/);
+  });
+});

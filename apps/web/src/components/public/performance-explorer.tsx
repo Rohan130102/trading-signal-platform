@@ -259,7 +259,7 @@ export function PerformanceExplorer({
         <Field label="Instrument" className="lg:w-40">
           {(c) => (
             <Select {...c} value={filters.symbol} onChange={(e) => set({ symbol: e.target.value })}>
-              <option value="">All instruments</option>
+              <option value="">All</option>
               {symbols.map((s) => (
                 <option key={s}>{s}</option>
               ))}

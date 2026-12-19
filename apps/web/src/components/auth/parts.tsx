@@ -108,7 +108,7 @@ export function ResendButton({ onResend }: { onResend: () => Promise<void> }) {
     <Button
       variant="ghost"
       size="sm"
-      className="shrink-0"
+      className="shrink-0 max-md:min-h-11"
       disabled={wait > 0}
       loading={busy}
       onClick={() => {

@@ -11,7 +11,8 @@ import {
 } from '@signaldesk/domain';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
-import { MessageSquareHeart, Search, Star } from 'lucide-react';
+import { CheckCircle2, Eye, MessageSquareHeart, RotateCcw, Search, Star } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import {
@@ -27,8 +28,9 @@ import {
   Pagination,
   Select,
 } from '@/components/ui';
+import { buttonClass } from '@/components/styles';
 import { api, queryString } from '@/lib/api';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, formatRelative } from '@/lib/format';
 
 const STATUS_TONE: Record<FeedbackStatus, 'update' | 'buy' | 'success'> = {
   NEW: 'update',
@@ -39,7 +41,7 @@ const STATUS_TONE: Record<FeedbackStatus, 'update' | 'buy' | 'success'> = {
 function Rating({ value }: { value: number | null }) {
   if (value === null) return null;
   return (
-    <span className="inline-flex items-center gap-0.5" aria-label={`Rated ${value} of 5`}>
+    <span role="img" className="inline-flex items-center gap-0.5" aria-label={`Rated ${value} of 5`}>
       {[1, 2, 3, 4, 5].map((n) => (
         <Star
           key={n}
@@ -67,7 +69,50 @@ function Detail({ item, onClose }: { item: FeedbackRow; onClose: () => void }) {
   });
   const contact = [item.member.email, item.member.phone].filter(Boolean).join(' · ');
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={FEEDBACK_CATEGORY_LABELS[item.category]} wide>
+    <Dialog
+      open
+      wide
+      sheet
+      onOpenChange={(o) => !o && onClose()}
+      title={FEEDBACK_CATEGORY_LABELS[item.category]}
+      description={`From ${item.member.name}, ${formatRelative(item.createdAt)}. Private: members never see each other’s feedback.`}
+      footer={
+        <div className="flex w-full flex-wrap gap-2 sm:justify-end">
+          {item.status !== 'NEW' && (
+            <Button
+              size="lg"
+              variant="ghost"
+              loading={setStatus.isPending}
+              onClick={() => setStatus.mutate('NEW')}
+              className="max-sm:flex-1"
+            >
+              <RotateCcw className="size-4" aria-hidden /> Reopen
+            </Button>
+          )}
+          {item.status === 'NEW' && (
+            <Button
+              size="lg"
+              loading={setStatus.isPending}
+              onClick={() => setStatus.mutate('REVIEWED')}
+              className="max-sm:flex-1"
+            >
+              <Eye className="size-4" aria-hidden /> Mark reviewed
+            </Button>
+          )}
+          {item.status !== 'RESOLVED' && (
+            <Button
+              size="lg"
+              variant="primary"
+              loading={setStatus.isPending}
+              onClick={() => setStatus.mutate('RESOLVED')}
+              className="max-sm:flex-1"
+            >
+              <CheckCircle2 className="size-4" aria-hidden /> Mark resolved
+            </Button>
+          )}
+        </div>
+      }
+    >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2 text-[13px]">
           <Badge tone={STATUS_TONE[item.status]}>{FEEDBACK_STATUS_LABELS[item.status]}</Badge>
@@ -76,7 +121,7 @@ function Detail({ item, onClose }: { item: FeedbackRow; onClose: () => void }) {
           {item.platform && <span className="text-subtle">· {item.platform}</span>}
           {item.appVersion && <span className="text-subtle">· app {item.appVersion}</span>}
         </div>
-        <p className="whitespace-pre-line text-[15px] leading-relaxed">{item.message}</p>
+        <p className="whitespace-pre-line text-[15px] leading-relaxed [overflow-wrap:anywhere]">{item.message}</p>
         {item.screenshot && (
           <button
             type="button"
@@ -94,29 +139,20 @@ function Detail({ item, onClose }: { item: FeedbackRow; onClose: () => void }) {
             />
           </button>
         )}
-        <div className="rounded-lg bg-bg p-3 text-[13px]">
-          <p className="font-medium">{item.member.name}</p>
-          <p className="text-muted">
-            <span className="num">{item.member.loginId}</span>
-            {contact && ` · ${contact}`}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {item.status !== 'REVIEWED' && item.status !== 'RESOLVED' && (
-            <Button loading={setStatus.isPending} onClick={() => setStatus.mutate('REVIEWED')}>
-              Mark reviewed
-            </Button>
-          )}
-          {item.status !== 'RESOLVED' && (
-            <Button variant="primary" loading={setStatus.isPending} onClick={() => setStatus.mutate('RESOLVED')}>
-              Mark resolved
-            </Button>
-          )}
-          {item.status !== 'NEW' && (
-            <Button variant="ghost" loading={setStatus.isPending} onClick={() => setStatus.mutate('NEW')}>
-              Reopen
-            </Button>
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-bg p-3 text-[13px]">
+          <div className="min-w-0">
+            <p className="font-medium">{item.member.name}</p>
+            <p className="text-muted [overflow-wrap:anywhere]">
+              <span className="num">{item.member.loginId}</span>
+              {contact && ` · ${contact}`}
+            </p>
+          </div>
+          <Link
+            href={`/admin/subscribers/${item.member.id}`}
+            className={buttonClass('secondary', 'sm', 'max-md:min-h-11')}
+          >
+            Open member
+          </Link>
         </div>
       </div>
     </Dialog>
@@ -148,6 +184,28 @@ export default function FeedbackInboxPage() {
         title="Feedback"
         description={list.data ? `${list.data.newCount} new · private to administrators` : 'Private to administrators'}
       />
+      <div className="-mx-4 mb-3 flex gap-1 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0" role="group" aria-label="Status">
+        {(['', ...FEEDBACK_STATUSES] as const).map((s) => {
+          const on = status === s;
+          return (
+            <button
+              key={s || 'ALL'}
+              type="button"
+              aria-pressed={on}
+              onClick={() => reset(() => setStatus(s))}
+              className={clsx(
+                'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-medium transition-colors max-md:min-h-11',
+                on ? 'border-text bg-raised text-text' : 'border-line text-muted hover:text-text',
+              )}
+            >
+              {s ? FEEDBACK_STATUS_LABELS[s] : 'All'}
+              {s === 'NEW' && list.data && list.data.newCount > 0 && (
+                <span className="num rounded-full bg-gold-soft px-1.5 text-xs text-gold">{list.data.newCount}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative min-w-56 flex-1">
           <Search
@@ -161,20 +219,6 @@ export default function FeedbackInboxPage() {
             value={q}
             onChange={(e) => reset(() => setQ(e.target.value))}
           />
-        </div>
-        <div className="w-full sm:w-40">
-          <Select
-            aria-label="Status"
-            value={status}
-            onChange={(e) => reset(() => setStatus(e.target.value as FeedbackStatus | ''))}
-          >
-            <option value="">Any status</option>
-            {FEEDBACK_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {FEEDBACK_STATUS_LABELS[s]}
-              </option>
-            ))}
-          </Select>
         </div>
         <div className="w-full sm:w-56">
           <Select aria-label="Category" value={category} onChange={(e) => reset(() => setCategory(e.target.value))}>
@@ -209,16 +253,33 @@ export default function FeedbackInboxPage() {
                     className="flex w-full flex-col gap-1 px-4 py-3 text-left hover:bg-neutral-soft sm:px-5"
                   >
                     <span className="flex flex-wrap items-center gap-2">
-                      {item.status === 'NEW' && <span className="size-2 rounded-full bg-gold" aria-label="New" />}
+                      {item.status === 'NEW' && (
+                        <span className="size-2 shrink-0 rounded-full bg-gold" aria-hidden>
+                          <span className="sr-only">Unread</span>
+                        </span>
+                      )}
                       <span className={clsx('text-sm', item.status === 'NEW' ? 'font-semibold' : 'font-medium')}>
                         {FEEDBACK_CATEGORY_LABELS[item.category]}
                       </span>
                       <Badge tone={STATUS_TONE[item.status]}>{FEEDBACK_STATUS_LABELS[item.status]}</Badge>
                       <Rating value={item.rating} />
                       {item.screenshot && <Badge>Screenshot</Badge>}
-                      <span className="ml-auto text-xs text-subtle">{formatDateTime(item.createdAt)}</span>
+                      <time
+                        dateTime={item.createdAt}
+                        title={formatDateTime(item.createdAt)}
+                        className="ml-auto text-xs text-subtle"
+                      >
+                        {formatRelative(item.createdAt)}
+                      </time>
                     </span>
-                    <span className="line-clamp-2 text-[13px] text-muted">{item.message}</span>
+                    <span
+                      className={clsx(
+                        'line-clamp-2 text-[13px] [overflow-wrap:anywhere]',
+                        item.status === 'NEW' ? 'text-text' : 'text-muted',
+                      )}
+                    >
+                      {item.message}
+                    </span>
                     <span className="text-xs text-subtle">
                       {item.member.name} · <span className="num">{item.member.loginId}</span>
                     </span>
