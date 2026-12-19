@@ -60,7 +60,7 @@ test('complete administrator journey', async ({ page, browser }) => {
     await expect(page.getByLabel('Entry window')).toHaveCount(0);
     await page.getByRole('button', { name: /Review and publish/ }).click();
     await expect(page.getByRole('heading', { name: 'Publish this signal?' })).toBeVisible();
-    await page.getByRole('button', { name: 'Publish now' }).click();
+    await page.getByRole('button', { name: 'Publish to subscribers' }).click();
     await expect(page.getByRole('heading', { name: /Published as/ })).toBeVisible();
     await expect(page.getByText(/active straight away/)).toBeVisible();
     // Already active: nothing to activate from here.
@@ -155,7 +155,7 @@ test('keyboard-only publishing takes five keystroke groups', async ({ page }) =>
   await page.keyboard.type(String(entry));
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Publish this signal?' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Publish now' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Publish to subscribers' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: /Published as/ })).toBeVisible();
   const api = await adminApi();
@@ -173,7 +173,7 @@ test('duplicate protection: a double click publishes one signal', async ({ page 
   await page.getByRole('radio', { name: /BUY/ }).check({ force: true });
   await page.getByLabel('Entry price').fill(String(entry));
   await page.getByRole('button', { name: /Review and publish/ }).click();
-  await page.getByRole('button', { name: 'Publish now' }).dblclick();
+  await page.getByRole('button', { name: 'Publish to subscribers' }).dblclick();
   await expect(page.getByRole('heading', { name: /Published as/ })).toBeVisible();
   const list = await (await api.get(`/api/v1/admin/trades?live=true&pageSize=100`)).json();
   expect(list.trades.filter((t: { entryLow: string }) => t.entryLow === String(entry))).toHaveLength(1);
@@ -194,9 +194,9 @@ test('duplicate protection: a retry after a lost response publishes one signal',
   await page.getByRole('radio', { name: /BUY/ }).check({ force: true });
   await page.getByLabel('Entry price').fill(String(entry));
   await page.getByRole('button', { name: /Review and publish/ }).click();
-  await page.getByRole('button', { name: 'Publish now' }).click();
+  await page.getByRole('button', { name: 'Publish to subscribers' }).click();
   await expect(page.getByRole('dialog').getByText(/Could not reach the server/)).toBeVisible();
-  await page.getByRole('button', { name: 'Publish now' }).click();
+  await page.getByRole('button', { name: 'Publish to subscribers' }).click();
   await expect(page.getByRole('heading', { name: /Published as/ })).toBeVisible();
   const list = await (await api.get(`/api/v1/admin/trades?live=true&pageSize=100`)).json();
   expect(list.trades.filter((t: { entryLow: string }) => t.entryLow === String(entry))).toHaveLength(1);
@@ -210,7 +210,7 @@ test('warns about a likely duplicate and lets the administrator decide', async (
   await page.getByRole('radio', { name: /BUY/ }).check({ force: true });
   await page.getByLabel('Entry price').fill(String(entry));
   await page.getByRole('button', { name: /Review and publish/ }).click();
-  await page.getByRole('button', { name: 'Publish now' }).click();
+  await page.getByRole('button', { name: 'Publish to subscribers' }).click();
   await expect(page.getByText('Possible duplicate')).toBeVisible();
   await expect(page.getByRole('link', { name: `Open ${first.ref}` })).toBeVisible();
   await page.getByRole('button', { name: 'Publish anyway' }).click();
@@ -256,7 +256,7 @@ test('a draft survives a refresh and publishes as itself, leaving no orphan', as
   await page.reload();
   await expect(page.getByLabel('Entry price')).toHaveValue(String(entry));
   await page.getByRole('button', { name: /Review and publish/ }).click();
-  await page.getByRole('button', { name: 'Publish now' }).click();
+  await page.getByRole('button', { name: 'Publish to subscribers' }).click();
   await expect(page.getByRole('heading', { name: /Published as/ })).toBeVisible();
   const drafts = await (await api.get('/api/v1/admin/drafts')).json();
   expect(drafts.drafts.filter((d: { draft: { entryLow: string } }) => d.draft.entryLow === String(entry))).toHaveLength(
