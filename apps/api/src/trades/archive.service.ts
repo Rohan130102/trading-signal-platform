@@ -28,6 +28,7 @@ export class TradeArchiveService {
     return {
       status: { in: [...TERMINAL_STATUSES] as TradeStatus[] },
       archive: { is: null },
+      deletion: { is: null },
       OR: [{ closedAt: { lt: cutoff } }, { closedAt: null, updatedAt: { lt: cutoff } }],
     };
   }

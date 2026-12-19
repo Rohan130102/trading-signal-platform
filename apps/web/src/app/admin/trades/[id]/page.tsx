@@ -28,6 +28,7 @@ import {
   ShieldCheck,
   Siren,
   Target,
+  Trash2,
   TrendingUp,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -35,6 +36,7 @@ import { useParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { DispatchStatus } from '@/components/admin/dispatch';
 import { PublicListing } from '@/components/admin/public-listing';
+import { canDelete, DeleteTradesDialog, useRestoreDeleted } from '@/components/admin/delete-trades';
 import { canRemove, RemoveTradesDialog, useRestoreTrades } from '@/components/admin/remove-trades';
 import { StopLossSheet, type StopSheetMode } from '@/components/admin/stop-loss-sheet';
 import { ActionDialog, type ActionKind } from '@/components/admin/trade-actions';
@@ -216,8 +218,10 @@ export default function AdminTradePage() {
   const [sheet, setSheet] = useState<StopSheetMode | null>(null);
   const [menu, setMenu] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const master = useMe().data?.isMasterAdmin === true;
   const putBack = useRestoreTrades();
+  const undelete = useRestoreDeleted();
   const data = trade.data;
   const available = useMemo(() => (data?.allowedActions ?? []) as PrimaryKind[], [data?.allowedActions]);
   const open = (kind: PrimaryKind) => {
@@ -294,7 +298,9 @@ export default function AdminTradePage() {
       : t.status === 'PARTIALLY_CLOSED'
         ? 'Part of this trade has been closed. The rest is still open.'
         : null;
-  const removable = master && t.publishMode === 'LIVE' && canRemove({ ...t, removedAt: t.removal?.removedAt ?? null });
+  const removable =
+    master && !t.deletion && t.publishMode === 'LIVE' && canRemove({ ...t, removedAt: t.removal?.removedAt ?? null });
+  const deletable = master && canDelete({ ...t, deletedAt: t.deletion?.deletedAt ?? null });
 
   return (
     <>
@@ -323,7 +329,25 @@ export default function AdminTradePage() {
         <OptionLine direction={t.direction} option={t.option} className="mt-0.5" />
       </header>
       {t.publishMode === 'TRIAL' && <TrialPanel trade={t} />}
-      {t.removal && (
+      {t.deletion && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-stop/30 bg-stop-soft p-3 text-sm text-stop"
+        >
+          <p className="flex items-start gap-2">
+            <Trash2 className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>
+              Deleted by {t.deletion.deletedBy} on {formatDateTime(t.deletion.deletedAt)}:{' '}
+              <span className="text-text">“{t.deletion.reason}”</span>. Hidden from everyone else, and no figure counts
+              it.
+            </span>
+          </p>
+          <Button size="sm" loading={undelete.isPending} onClick={() => undelete.mutate([t.id])}>
+            Restore trade
+          </Button>
+        </div>
+      )}
+      {t.removal && !t.deletion && (
         <div
           role="status"
           className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-stop/30 bg-stop-soft p-3 text-sm text-stop"
@@ -332,8 +356,8 @@ export default function AdminTradePage() {
             <EyeOff className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span>
               Removed from subscriber screens by {t.removal.removedBy} on {formatDateTime(t.removal.removedAt)}:{' '}
-              <span className="text-text">“{t.removal.reason}”</span>. It is still counted in performance figures.
-              Nothing can be changed until it is put back.
+              <span className="text-text">“{t.removal.reason}”</span>. It is not counted in any performance figure, here
+              or on the About Us page. Nothing can be changed until it is put back.
             </span>
           </p>
           {master && (
@@ -493,7 +517,18 @@ export default function AdminTradePage() {
                 </Button>
               </div>
             )}
-            <PublicListing trade={t} />
+            {deletable && (
+              <div className="border-t border-line p-3">
+                <Button
+                  variant="danger"
+                  className="h-auto! min-h-10 w-full justify-start py-2 text-left leading-tight whitespace-normal!"
+                  onClick={() => setDeleting(true)}
+                >
+                  <Trash2 className="size-4 shrink-0" aria-hidden /> Delete trade
+                </Button>
+              </div>
+            )}
+            {!t.deletion && <PublicListing trade={t} />}
             <div className="border-t border-line p-3">
               <Link
                 href={`/admin/compose?symbol=${encodeURIComponent(t.symbol)}&direction=${t.direction}`}
@@ -562,6 +597,7 @@ export default function AdminTradePage() {
         <StopLossSheet key={sheet} trade={t} initialMode={sheet} onClose={() => setSheet(null)} />
       )}
       {removing && <RemoveTradesDialog trades={[t]} onClose={() => setRemoving(false)} />}
+      {deleting && <DeleteTradesDialog trades={[t]} onClose={() => setDeleting(false)} />}
     </>
   );
 }

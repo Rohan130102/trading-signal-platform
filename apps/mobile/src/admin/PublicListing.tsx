@@ -4,23 +4,26 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { api } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
+import { useSession } from '@/lib/session';
 import { space } from '@/theme/tokens';
 import { Button, Card, errorMessage, Field, FormError, Notice, Sheet, T, useToast } from '@/ui';
 
 /**
- * Whether this trade is on the list of signals on the public About Us page, and the control to take it off or put
- * it back. Any administrator. Trial trades never appear there, so they get nothing.
+ * Whether this trade is on the public About Us page, and, for the Master Admin, the control to take it off or put it
+ * back. The page counts exactly what it lists, so a trade off it is in none of its figures. Other administrators see
+ * where it stands only. Trial trades never appear there, so they get nothing.
  */
 export function PublicListing({ trade }: { trade: AdminTradeDetail }) {
   const client = useQueryClient();
   const toast = useToast();
+  const master = useSession().me?.isMasterAdmin === true;
   const [open, setOpen] = useState(false);
   const relist = useMutation({
     mutationFn: () => api.post('/admin/public-record/relist', { tradeId: trade.id }),
     onSuccess: () => {
       haptics.notify('success');
       void client.invalidateQueries({ queryKey: ['admin'] });
-      toast({ tone: 'success', title: `${trade.ref} is back on the About Us list` });
+      toast({ tone: 'success', title: `${trade.ref} is back on the About Us page` });
     },
     onError: (error) => toast({ tone: 'error', title: 'Not listed again', body: errorMessage(error) }),
   });
@@ -32,29 +35,37 @@ export function PublicListing({ trade }: { trade: AdminTradeDetail }) {
       {off ? (
         <>
           <T v="small" c="muted">
-            {`Not listed. Taken off by ${off.unlistedBy}, ${formatDateTime(off.unlistedAt)}: “${off.reason}”. Still counted in every figure there.`}
+            {`Not listed or counted. Taken off by ${off.unlistedBy}, ${formatDateTime(off.unlistedAt)}: “${off.reason}”.`}
           </T>
-          <Button
-            testID="public-relist"
-            label="List on About Us again"
-            icon="list-outline"
-            loading={relist.isPending}
-            onPress={() => relist.mutate()}
-          />
+          {master && (
+            <Button
+              testID="public-relist"
+              label="Put back on About Us"
+              icon="list-outline"
+              loading={relist.isPending}
+              onPress={() => relist.mutate()}
+            />
+          )}
         </>
+      ) : trade.removal ? (
+        <T v="small" c="muted">
+          Not listed or counted while it is off subscriber screens.
+        </T>
       ) : (
         <>
           <T v="small" c="muted">
             {TERMINAL_STATUSES.includes(trade.status)
-              ? 'Listed with the other finished signals.'
-              : 'It will be listed by itself when it finishes.'}
+              ? 'Listed and counted with the other finished signals.'
+              : 'It will be listed and counted by itself when it finishes.'}
           </T>
-          <Button
-            testID="public-unlist-open"
-            label="Remove from About Us"
-            icon="eye-off-outline"
-            onPress={() => setOpen(true)}
-          />
+          {master && (
+            <Button
+              testID="public-unlist-open"
+              label="Remove from About Us"
+              icon="eye-off-outline"
+              onPress={() => setOpen(true)}
+            />
+          )}
         </>
       )}
       {open && <UnlistSheet trade={trade} onClose={() => setOpen(false)} />}
@@ -71,7 +82,7 @@ function UnlistSheet({ trade, onClose }: { trade: AdminTradeDetail; onClose: () 
     onSuccess: () => {
       haptics.notify('success');
       void client.invalidateQueries({ queryKey: ['admin'] });
-      toast({ tone: 'success', title: `${trade.ref} is off the About Us list` });
+      toast({ tone: 'success', title: `${trade.ref} is off the About Us page` });
       onClose();
     },
   });
@@ -97,12 +108,9 @@ function UnlistSheet({ trade, onClose }: { trade: AdminTradeDetail; onClose: () 
         </View>
       }
     >
-      <T c="muted">
-        Visitors to the About Us page no longer see it in the list of signals. Subscribers still see it as before.
-      </T>
-      <Notice tone="neutral" icon="stats-chart-outline" title="Still counted in every figure">
-        The page keeps counting it, so leaving out a losing trade never improves the results. You can list it again at
-        any time.
+      <T c="muted">Subscribers still see it as before. You can put it back at any time.</T>
+      <Notice tone="neutral" icon="stats-chart-outline" title="Off the page and its figures">
+        Visitors to the About Us page no longer see it, and no figure there counts it.
       </Notice>
       <Field
         testID="public-unlist-reason"

@@ -55,6 +55,8 @@ export interface HistoryFilter {
   visibility?: 'ALL' | 'SHOWN' | 'HIDDEN';
   archived?: 'ANY' | 'ARCHIVED' | 'NOT_ARCHIVED';
   removed?: 'ANY' | 'REMOVED' | 'NOT_REMOVED';
+  /** Master Admin only (the controller enforces it). Anyone else never sees a deleted trade. */
+  deleted?: 'NOT_DELETED' | 'DELETED';
   from?: string;
   to?: string;
   page: number;
@@ -150,6 +152,7 @@ export class TradesQueries {
           : filter.removed === 'NOT_REMOVED'
             ? [{ removal: { is: null } }]
             : []),
+        filter.deleted === 'DELETED' ? { deletion: { isNot: null } } : { deletion: { is: null } },
       ],
       ...(symbols.length > 0 ? { instrument: { symbol: { in: symbols } } } : {}),
       ...(filter.direction ? { direction: filter.direction } : {}),
@@ -193,7 +196,11 @@ export class TradesQueries {
       this.audience.periods(userId),
     ]);
     const hidden = new Set(hiddenRows.map((r) => r.itemId));
-    const where = await this.historyWhere({ ...filter, removed: 'ANY' }, [...hidden], this.audience.tradeWhere(from));
+    const where = await this.historyWhere(
+      { ...filter, removed: 'ANY', deleted: 'NOT_DELETED' },
+      [...hidden],
+      this.audience.tradeWhere(from),
+    );
     const [rows, total] = await Promise.all([
       this.prisma.trade.findMany({
         where,
@@ -260,6 +267,7 @@ export class TradesQueries {
           closures: true,
           archive: { select: { archivedAt: true } },
           removal: { select: { removedAt: true } },
+          deletion: { select: { deletedAt: true } },
         },
       }),
       this.prisma.trade.count({ where }),
@@ -272,6 +280,7 @@ export class TradesQueries {
           ...toTradeSummary(r, extras.get(r.id)),
           archivedAt: r.archive?.archivedAt.toISOString() ?? null,
           removedAt: r.removal?.removedAt.toISOString() ?? null,
+          deletedAt: r.deletion?.deletedAt.toISOString() ?? null,
           aggregate:
             closures.length > 0 ? aggregateClosures(closures.map(toClosureRecord), r.status === 'CLOSED') : null,
           returns: toTradeReturns(r),
@@ -334,15 +343,17 @@ export class TradesQueries {
     return out;
   }
 
-  async adminDetail(id: string): Promise<AdminTradeDetail> {
+  /** A deleted trade exists only for the Master Admin, who may open it to restore it. */
+  async adminDetail(id: string, viewer: { master: boolean }): Promise<AdminTradeDetail> {
     const row = await this.prisma.trade.findFirst({
-      where: { id, status: { not: 'DRAFT' } },
+      where: { id, status: { not: 'DRAFT' }, ...(viewer.master ? {} : { deletion: { is: null } }) },
       include: {
         ...WITH_LAST,
         closures: { orderBy: { createdAt: 'asc' } },
         archive: { select: { archivedAt: true } },
         removal: { include: { removedBy: { select: { name: true } } } },
         unlisting: { include: { unlistedBy: { select: { name: true } } } },
+        deletion: { include: { deletedBy: { select: { name: true } } } },
       },
     });
     if (!row) throw notFound('Trade not found');
@@ -377,8 +388,8 @@ export class TradesQueries {
             quantity: str(row.executionQuantity),
           }
         : null,
-      // A removed trade is frozen until it is restored: nothing may alert subscribers about it.
-      allowedActions: row.removal ? [] : allowedActions(row.status, row.stopLoss === null),
+      // A removed or deleted trade is frozen until it is restored: nothing may alert subscribers about it.
+      allowedActions: row.removal || row.deletion ? [] : allowedActions(row.status, row.stopLoss === null),
       contractMultiplier: spec.contractMultiplier,
       tickSize: spec.tickSize,
       archivedAt: row.archive?.archivedAt.toISOString() ?? null,
@@ -394,6 +405,13 @@ export class TradesQueries {
             unlistedAt: row.unlisting.unlistedAt.toISOString(),
             unlistedBy: row.unlisting.unlistedBy.name,
             reason: row.unlisting.reason,
+          }
+        : null,
+      deletion: row.deletion
+        ? {
+            deletedAt: row.deletion.deletedAt.toISOString(),
+            deletedBy: row.deletion.deletedBy.name,
+            reason: row.deletion.reason,
           }
         : null,
     };

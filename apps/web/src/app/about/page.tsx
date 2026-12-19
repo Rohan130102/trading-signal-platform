@@ -56,8 +56,8 @@ const LIFECYCLE = [
 const PRINCIPLES = [
   {
     icon: ScrollText,
-    title: 'Every outcome counts',
-    body: 'Losing trades stay in the record. A trade taken off subscriber screens or left off the list is still counted in every figure.',
+    title: 'Losses stay in the record',
+    body: 'Losing trades are listed and counted like any other. The only signals left out are ones the desk withdrew, such as a test published by mistake: those are neither listed nor counted.',
   },
   {
     icon: Lock,
@@ -85,8 +85,8 @@ const SCORING = [
   },
   {
     icon: Eye,
-    title: 'Nothing leaves the figures',
-    body: 'Signals cancelled before entry are listed but had no result to measure. A signal left off the list is still in every figure.',
+    title: 'The figures match the list',
+    body: 'Every figure on this page is worked out from exactly the signals listed. Signals cancelled before entry are listed but had no result to measure.',
   },
   {
     icon: ShieldCheck,
@@ -113,7 +113,7 @@ const FAQ_RECORD = [
   },
   {
     q: 'Can the desk hide a bad trade?',
-    a: 'The desk can leave a signal off the list, for example one published by mistake, but it stays in every figure on this page.',
+    a: 'The desk can withdraw a signal, for example a test published by mistake. A withdrawn signal is neither listed nor counted, so the figures always match the list, and the desk keeps a record of who withdrew it, why and how it ended.',
   },
   {
     q: 'Why are points not added across instruments?',
@@ -177,7 +177,7 @@ export default async function AboutPage({
                 <p className="mt-5 max-w-xl whitespace-pre-line text-[17px] leading-relaxed text-muted">{about}</p>
               )}
               <ul className="mt-6 flex flex-wrap gap-2 text-[13px] text-muted">
-                {['Every outcome published', 'Nothing quietly edited', 'Signals only, never your money'].map((t) => (
+                {['Wins and losses published', 'Nothing quietly edited', 'Signals only, never your money'].map((t) => (
                   <li
                     key={t}
                     className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1"
@@ -251,7 +251,7 @@ export default async function AboutPage({
                 <ul className="mt-3 grid max-w-3xl gap-1.5 text-sm leading-relaxed text-muted">
                   {[
                     'Signals cancelled or expired before entry are listed but not measured.',
-                    'The desk may leave a signal off the list, but every figure still counts it.',
+                    'Signals the desk withdrew, such as a test published by mistake, are neither listed nor counted.',
                     'These figures describe the signals, not any subscriber’s returns: fills, timing, position size and costs differ from person to person.',
                     'Past results do not indicate future results.',
                   ].map((t) => (

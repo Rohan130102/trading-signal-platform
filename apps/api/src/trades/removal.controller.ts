@@ -14,7 +14,7 @@ export class TradeRemovalController {
   @HttpCode(200)
   @Summary(
     'Take finished trades off every subscriber screen. All or nothing; reason and typed confirmation required. ' +
-      'Nothing is deleted and performance figures keep counting them. Master Admin only.',
+      'Nothing is deleted; performance figures, here and on the About Us page, stop counting them. Master Admin only.',
   )
   remove(
     @Auth() auth: AuthContext,
