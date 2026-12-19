@@ -73,8 +73,7 @@ test('acceptance: targets follow the entry; a trial runs its whole life unseen; 
     await page.getByRole('radio', { name: /XAU\/USD/ }).check({ force: true });
     await page.getByRole('radio', { name: /BUY/ }).check({ force: true });
     await page.getByLabel('Entry price').fill('100');
-    await page.getByRole('radio', { name: 'Advanced' }).check({ force: true });
-    await page.getByRole('button', { name: 'Edit Levels Manually' }).click();
+    await page.getByRole('radio', { name: 'Manual', exact: true }).check({ force: true });
     await page.getByLabel('Target 1').fill('130');
     await page.getByLabel('Target 2').fill('160');
     await page.getByLabel('Target 3').fill('200');
@@ -98,21 +97,25 @@ test('acceptance: targets follow the entry; a trial runs its whole life unseen; 
     await expect(page.getByLabel('Target 3')).toHaveValue('210');
   });
 
-  await test.step('published as a trial, positional and priority: three independent switches', async () => {
+  await test.step('published as a trial, positional and priority: three independent choices', async () => {
     const flags = page.getByRole('group', { name: 'Trade options' });
-    for (const name of ['Positional', 'Priority', 'Trial']) {
+    for (const name of ['Positional', 'Priority']) {
       await expect(flags.getByRole('switch', { name })).toHaveAttribute('aria-checked', 'false');
     }
+    const to = page.getByRole('group', { name: 'Publish to' });
+    await expect(to.getByRole('radio', { name: /^Subscribers/ })).toBeChecked();
+    await expect(to.getByRole('radio', { name: /^Trial/ })).not.toBeChecked();
     await flags.getByRole('switch', { name: 'Positional' }).click();
     await expect(flags.getByRole('switch', { name: 'Priority' })).toHaveAttribute('aria-checked', 'false');
     await flags.getByRole('switch', { name: 'Priority' }).click();
-    await flags.getByRole('switch', { name: 'Trial' }).click();
+    await to.getByRole('radio', { name: /^Trial/ }).check({ force: true });
+    await expect(page.getByRole('heading', { name: 'New trial trade' })).toBeVisible();
     await expect(page.getByRole('radio', { name: /Awaiting entry \(default\)/ })).toBeChecked();
     await page.getByRole('button', { name: /Review and publish/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Publish this trial?' })).toBeVisible();
     await expect(dialog.getByText(/^TRIAL · POSITIONAL · /)).toBeVisible();
-    trialId = await confirmPublish(page, 'Publish trial');
+    trialId = await confirmPublish(page, 'Publish Trial Trade');
     const trial = await detail(api, trialId);
     trialRef = trial.ref;
     expect(trial).toMatchObject({ publishMode: 'TRIAL', category: 'POSITIONAL', priority: 'PRIORITY' });
@@ -163,8 +166,10 @@ test('acceptance: targets follow the entry; a trial runs its whole life unseen; 
     await expect(page.getByLabel('Target 3')).toHaveValue('210');
     await expect(page.getByLabel('Stop-loss')).toHaveValue('80');
     const flags = page.getByRole('group', { name: 'Trade options' });
-    await expect(flags.getByRole('switch', { name: 'Trial' })).toHaveAttribute('aria-checked', 'false');
-    await expect(flags.getByRole('switch', { name: 'Trial' })).toBeDisabled();
+    const to = page.getByRole('group', { name: 'Publish to' });
+    await expect(to.getByRole('radio', { name: /^Trial/ })).not.toBeChecked();
+    await expect(to.getByRole('radio', { name: /^Trial/ })).toBeDisabled();
+    await expect(to.getByRole('radio', { name: /^Subscribers/ })).toBeChecked();
     await expect(flags.getByRole('switch', { name: 'Positional' })).toHaveAttribute('aria-checked', 'true');
     await page.getByRole('button', { name: /Review and publish/ }).click();
     const dialog = page.getByRole('dialog');
@@ -276,10 +281,13 @@ test('a trade awaiting entry can be activated straight from the composer, beside
   await page.getByRole('radio', { name: /XAU\/USD/ }).check({ force: true });
   await page.getByRole('radio', { name: /BUY/ }).check({ force: true });
   await page.getByLabel('Entry price').fill('4187.25');
-  await page.getByRole('group', { name: 'Trade options' }).getByRole('switch', { name: 'Trial' }).click();
+  await page
+    .getByRole('group', { name: 'Publish to' })
+    .getByRole('radio', { name: /^Trial/ })
+    .check({ force: true });
   await expect(page.getByRole('radio', { name: /Awaiting entry \(default\)/ })).toBeChecked();
   await page.getByRole('button', { name: /Review and publish/ }).click();
-  await page.getByRole('button', { name: 'Publish trial', exact: true }).click();
+  await page.getByRole('button', { name: 'Publish Trial Trade', exact: true }).click();
   const done = page.getByRole('heading', { name: /Published as/ });
   const anyway = page.getByRole('button', { name: 'Publish anyway' });
   await expect(done.or(anyway)).toBeVisible();
@@ -318,9 +326,8 @@ test('manual levels: typing the entry fills in the targets from the default dist
   await page.goto('/admin/compose');
   await page.getByRole('radio', { name: /XAU\/USD/ }).check({ force: true });
   await page.getByRole('radio', { name: /BUY/ }).check({ force: true });
-  await page.getByRole('radio', { name: 'Advanced' }).check({ force: true });
   // Manual levels chosen before any price is typed.
-  await page.getByRole('button', { name: 'Edit Levels Manually' }).click();
+  await page.getByRole('radio', { name: 'Manual', exact: true }).check({ force: true });
   await expect(page.getByLabel('Target 1')).toHaveValue('');
   await page.getByLabel('Entry price').pressSequentially('3300');
   // 150 points is XAU/USD's Target 1 distance here; it has none for Target 2 or 3, and the stop-loss is left to you.
