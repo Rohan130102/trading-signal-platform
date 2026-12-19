@@ -541,7 +541,7 @@ function Compose() {
     <SafeAreaView style={[styles.fill, { backgroundColor: c.bg }]} edges={['top', 'bottom']}>
       <View style={[styles.topBar, { borderBottomColor: c.line }]}>
         <T v="heading" accessibilityRole="header" style={{ flex: 1 }}>
-          New signal
+          {trial ? 'New trial trade' : 'New signal'}
         </T>
         <Button
           testID="compose-save-draft"
@@ -575,6 +575,24 @@ function Compose() {
             <Notice tone="neutral" icon="send-outline" title={`Publishing ${form.basedOn.ref} for real`}>
               As a new live trade with its own reference. Check every price first. The trial stays a trial.
             </Notice>
+          )}
+          {!form.basedOn && (
+            <View style={{ gap: space.xs }}>
+              <Segmented
+                label="Publish to"
+                options={[
+                  { value: 'LIVE', label: 'Subscribers', testID: 'publish-to-live' },
+                  { value: 'TRIAL', label: 'Trial', testID: 'publish-to-trial' },
+                ]}
+                value={fields.publishMode}
+                onChange={(v) => set('publishMode', v)}
+              />
+              <T v="caption" c="muted" testID="publish-to-note">
+                {trial
+                  ? 'Only administrators see it and get its alerts, marked TRIAL. It never counts in results.'
+                  : 'Every active subscriber gets it, with alerts.'}
+              </T>
+            </View>
           )}
           {instruments.isPending && <Loading rows={2} label="Loading instruments" />}
           {instruments.isError && <ErrorState error={instruments.error} onRetry={() => void instruments.refetch()} />}
@@ -673,11 +691,8 @@ function Compose() {
           <TradeFlags
             category={form.category}
             priority={form.priority}
-            publishMode={fields.publishMode}
             onCategory={(v) => set('category', v)}
             onPriority={(v) => set('priority', v)}
-            onPublishMode={(v) => set('publishMode', v)}
-            trialLocked={Boolean(form.basedOn)}
           />
           <Segmented
             label="Entry type"
@@ -1002,10 +1017,10 @@ function Compose() {
                   duplicate
                     ? 'Publish anyway'
                     : trial
-                      ? 'Publish trial'
+                      ? 'Publish Trial Trade'
                       : form.basedOn
                         ? 'Publish live trade'
-                        : 'Publish now'
+                        : 'Publish to subscribers'
                 }
                 variant={duplicate ? 'danger' : form.direction === 'SELL' ? 'sell' : 'buy'}
                 large

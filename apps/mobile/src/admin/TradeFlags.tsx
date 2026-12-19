@@ -7,9 +7,9 @@ import { radius, space } from '@/theme/tokens';
 import { T } from '@/ui';
 
 /**
- * The three independent choices every new trade carries, in one compact row: positional or regular, priority or
- * standard, trial or live. None implies another: a positional trade is not automatically priority, and a trial can
- * be either. The defaults are regular, standard and live.
+ * Independent choices a new trade carries, in one compact row: positional or regular, priority or standard, and,
+ * where the screen does not ask "Publish to" on its own, trial or live. None implies another: a positional trade is
+ * not automatically priority, and a trial can be either. The defaults are regular, standard and live.
  */
 export function TradeFlags({
   category,
@@ -22,17 +22,18 @@ export function TradeFlags({
 }: {
   category: TradeCategory;
   priority: Priority;
-  publishMode: PublishMode;
+  publishMode?: PublishMode;
   onCategory: (value: TradeCategory) => void;
   onPriority: (value: Priority) => void;
-  onPublishMode: (value: PublishMode) => void;
+  /** Leave out when the screen asks where it is published separately: the Trial flag is then not shown. */
+  onPublishMode?: (value: PublishMode) => void;
   /** Publishing a trial for real: this one is live by definition. */
   trialLocked?: boolean;
 }) {
   const c = useColors();
   const positional = category === 'POSITIONAL';
   const urgent = priority === 'PRIORITY';
-  const trial = publishMode === 'TRIAL';
+  const trial = publishMode === 'TRIAL' && Boolean(onPublishMode);
   const notes = [
     trial && 'Trial: only administrators see it and get its alerts. It never counts in results, and stays a trial.',
     positional && `Positional (${POSITIONAL_SUBLABEL}): listed apart for subscribers, with its own risk note.`,
@@ -57,16 +58,18 @@ export function TradeFlags({
           soft={c.updateSoft}
           onChange={(v) => onPriority(v ? 'PRIORITY' : 'NORMAL')}
         />
-        <Flag
-          testID="flag-trial"
-          label="Trial"
-          on={trial}
-          color={c.text}
-          soft={c.neutralSoft}
-          dashed
-          disabled={trialLocked}
-          onChange={(v) => onPublishMode(v ? 'TRIAL' : 'LIVE')}
-        />
+        {onPublishMode && (
+          <Flag
+            testID="flag-trial"
+            label="Trial"
+            on={trial}
+            color={c.text}
+            soft={c.neutralSoft}
+            dashed
+            disabled={trialLocked}
+            onChange={(v) => onPublishMode(v ? 'TRIAL' : 'LIVE')}
+          />
+        )}
       </View>
       {notes.map((note) => (
         <T key={note} v="caption" c="muted">
