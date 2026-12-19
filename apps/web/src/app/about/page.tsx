@@ -208,6 +208,30 @@ export default async function AboutPage({
         </section>
 
         <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
+          <nav aria-label="On this page" className="-mx-4 overflow-x-auto px-4 pb-4 sm:mx-0 sm:px-0">
+            <ul className="flex gap-2 text-[13px]">
+              {[
+                ...(results
+                  ? [
+                      { href: '#performance', label: 'Track record' },
+                      { href: '#scoring', label: 'How we keep score' },
+                    ]
+                  : []),
+                { href: '#lifecycle', label: 'How a signal works' },
+                { href: '#faq', label: 'Questions' },
+                { href: '#risk', label: 'Risk' },
+              ].map((l) => (
+                <li key={l.href} className="shrink-0">
+                  <a
+                    href={l.href}
+                    className="inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-3.5 font-medium text-muted transition-colors hover:border-line-strong hover:text-text sm:min-h-9"
+                  >
+                    {l.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
           {results && <LatestResults records={results.records} />}
 
           <section
@@ -220,13 +244,23 @@ export default async function AboutPage({
             </h2>
             {results ? (
               <>
-                <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted">
+                <p className="mt-2 max-w-3xl text-[15px] leading-relaxed text-muted">
                   Every signal published, measured from its entry. Each trade appears here by itself when it finishes,
-                  whatever the outcome; signals cancelled or expired before entry are listed but not measured. The desk
-                  may leave a signal off the list, but every figure still counts it. These figures describe the signals,
-                  not any subscriber&rsquo;s returns: fills, timing, position size and costs differ from person to
-                  person. Past results do not indicate future results.
+                  whatever the outcome.
                 </p>
+                <ul className="mt-3 grid max-w-3xl gap-1.5 text-sm leading-relaxed text-muted">
+                  {[
+                    'Signals cancelled or expired before entry are listed but not measured.',
+                    'The desk may leave a signal off the list, but every figure still counts it.',
+                    'These figures describe the signals, not any subscriber’s returns: fills, timing, position size and costs differ from person to person.',
+                    'Past results do not indicate future results.',
+                  ].map((t) => (
+                    <li key={t} className="flex gap-2">
+                      <span className="mt-2 size-1.5 shrink-0 rounded-full bg-line-strong" aria-hidden />
+                      {t}
+                    </li>
+                  ))}
+                </ul>
                 <div className="mt-6">
                   <PerformanceTabs initial={results} initialFilters={parseFilters(query)} />
                 </div>
@@ -237,8 +271,8 @@ export default async function AboutPage({
           </section>
 
           {results && (
-            <section aria-labelledby="scoring" className="border-t border-line py-10">
-              <h2 id="scoring" className="text-xl font-semibold tracking-tight">
+            <section aria-labelledby="scoring" className="scroll-mt-20 border-t border-line py-10">
+              <h2 id="scoring" className="scroll-mt-20 text-xl font-semibold tracking-tight">
                 How we keep score
               </h2>
               <ul className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -292,8 +326,8 @@ export default async function AboutPage({
             </ul>
           </section>
 
-          <section aria-labelledby="faq" className="border-t border-line py-10">
-            <h2 id="faq" className="text-xl font-semibold tracking-tight">
+          <section aria-labelledby="faq" className="scroll-mt-20 border-t border-line py-10">
+            <h2 id="faq" className="scroll-mt-20 text-xl font-semibold tracking-tight">
               Questions people ask
             </h2>
             <div className="mt-5 divide-y divide-line rounded-xl border border-line bg-surface">
@@ -312,8 +346,27 @@ export default async function AboutPage({
             </div>
           </section>
 
+          <section
+            aria-labelledby="risk"
+            className="mb-10 scroll-mt-20 rounded-xl border border-line bg-surface p-5 sm:p-6"
+          >
+            <h2 id="risk" className="flex scroll-mt-20 items-center gap-2 font-semibold">
+              <ShieldAlert className="size-5 text-update" aria-hidden /> Risk
+            </h2>
+            <p className="mt-2 max-w-3xl whitespace-pre-line text-sm leading-relaxed text-muted">
+              {results?.disclosures.riskDisclosure ||
+                info.riskDisclosure ||
+                'Trading involves substantial risk of loss. Nothing here is a promise of accuracy, profit or safety.'}
+            </p>
+            <Link
+              href="/disclosures"
+              className="mt-3 inline-block text-sm underline underline-offset-2 hover:text-text"
+            >
+              Read the full disclosure
+            </Link>
+          </section>
           {visitor === 'guest' && (
-            <section className="pb-10">
+            <section className="pb-10" aria-label="Join">
               <div className="flex flex-col items-start justify-between gap-5 rounded-2xl border border-line bg-raised p-6 sm:flex-row sm:items-center sm:p-8">
                 <div>
                   <h2 className="text-xl font-semibold tracking-tight">See the next signal as it is published</h2>
@@ -329,23 +382,6 @@ export default async function AboutPage({
               </div>
             </section>
           )}
-
-          <section aria-labelledby="risk" className="rounded-xl border border-line bg-surface p-5 sm:p-6">
-            <h2 id="risk" className="flex items-center gap-2 font-semibold">
-              <ShieldAlert className="size-5 text-update" aria-hidden /> Risk
-            </h2>
-            <p className="mt-2 max-w-3xl whitespace-pre-line text-sm leading-relaxed text-muted">
-              {results?.disclosures.riskDisclosure ||
-                info.riskDisclosure ||
-                'Trading involves substantial risk of loss. Nothing here is a promise of accuracy, profit or safety.'}
-            </p>
-            <Link
-              href="/disclosures"
-              className="mt-3 inline-block text-sm underline underline-offset-2 hover:text-text"
-            >
-              Read the full disclosure
-            </Link>
-          </section>
         </div>
       </main>
       <PublicFooter
