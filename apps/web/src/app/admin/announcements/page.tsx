@@ -13,8 +13,9 @@ import {
   unfilledPlaceholders,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Pin, Plus } from 'lucide-react';
-import { type FormEvent, useMemo, useState } from 'react';
+import { clsx } from 'clsx';
+import { ChevronDown, Megaphone, Pin, Plus, Search } from 'lucide-react';
+import { type FormEvent, useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
   Badge,
@@ -28,10 +29,12 @@ import {
   Input,
   Loading,
   PageHeader,
+  Segmented,
   Select,
   Switch,
   Textarea,
 } from '@/components/ui';
+import { AnnouncementCard, announcementTone } from '@/components/announcement-card';
 import { api } from '@/lib/api';
 import { formatDateTime, newKey } from '@/lib/format';
 
@@ -42,15 +45,6 @@ const VIEWS: { value: AdminAnnouncementView; label: string; count: keyof AdminAn
   { value: 'ARCHIVED', label: 'Archived', count: 'ARCHIVED' },
   { value: 'BIN', label: 'Bin', count: 'BIN' },
 ];
-
-const TONE: Record<AnnouncementCategory, 'neutral' | 'update' | 'stop'> = {
-  GENERAL: 'neutral',
-  IMPORTANT: 'update',
-  MARKET_UPDATE: 'update',
-  MAINTENANCE: 'neutral',
-  EDUCATIONAL: 'neutral',
-  URGENT: 'stop',
-};
 
 function statusLine(a: AdminAnnouncement): string {
   if (a.deleted) return `In the bin since ${formatDateTime(a.deletedAt as string)}`;
@@ -67,8 +61,18 @@ const toLocalInput = (iso: string) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
+function Counter({ value, max }: { value: string; max: number }) {
+  const left = max - value.length;
+  return (
+    <span className={clsx('num text-xs', left < 20 ? 'text-update' : 'text-subtle')} aria-hidden>
+      {value.length}/{max}
+    </span>
+  );
+}
+
 function Composer({ editing, onClose }: { editing: AdminAnnouncement | null; onClose: () => void }) {
   const client = useQueryClient();
+  const formId = useId();
   const [key] = useState(newKey);
   const [title, setTitle] = useState(editing?.title ?? '');
   const [body, setBody] = useState(editing?.body ?? '');
@@ -82,7 +86,10 @@ function Composer({ editing, onClose }: { editing: AdminAnnouncement | null; onC
     editing?.publishAt ? toLocalInput(editing.publishAt) : toLocalInput(new Date(Date.now() + 3_600_000).toISOString()),
   );
   const [expiresAt, setExpiresAt] = useState(editing?.expiresAt ? toLocalInput(editing.expiresAt) : '');
+  const [moreOpen, setMoreOpen] = useState(Boolean(editing?.linkUrl || editing?.expiresAt));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  /** Checked and ready to send or schedule, waiting for the second, deliberate click. */
+  const [confirming, setConfirming] = useState<unknown>(null);
   const templates = useQuery({
     queryKey: ['admin', 'announcement-templates'],
     queryFn: () => api.get<{ templates: AnnouncementTemplate[] }>('/admin/announcement-templates'),
@@ -110,7 +117,23 @@ function Composer({ editing, onClose }: { editing: AdminAnnouncement | null; onC
       );
       onClose();
     },
+    onError: () => setConfirming(null),
   });
+
+  /** What a template replaced, so one click puts it back. Kept in the sheet: a toast would sit behind it. */
+  const [replaced, setReplaced] = useState<{
+    name: string;
+    title: string;
+    body: string;
+    category: AnnouncementCategory;
+  } | null>(null);
+  const applyTemplate = (t: AnnouncementTemplate) => {
+    setReplaced(title.trim() || body.trim() ? { name: t.name, title, body, category } : null);
+    setTitle(t.title);
+    setBody(t.body);
+    setCategory(t.category);
+    setConfirming(null);
+  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -140,57 +163,126 @@ function Composer({ editing, onClose }: { editing: AdminAnnouncement | null; onC
       const next: Record<string, string> = {};
       for (const issue of parsed.error.issues) next[String(issue.path[0])] ??= issue.message;
       setErrors(next);
+      if (next.linkUrl || next.expiresAt) setMoreOpen(true);
       return;
     }
     setErrors({});
+    // Sending and scheduling take a second, deliberate click; drafts and edits save straight away.
     if (!editing && mode !== 'DRAFT') {
-      const warning = [
-        placeholders.length ? `It still contains ${placeholders.join(', ')}.` : null,
-        mode === 'PUBLISH' ? 'It goes to every subscriber with access, as an alert and on the News tab.' : null,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-      if (warning && !window.confirm(`${mode === 'PUBLISH' ? 'Send now?' : 'Schedule?'}\n\n${warning}`)) return;
+      setConfirming(parsed.data);
+      return;
     }
     save.mutate(parsed.data);
   };
+
+  const edited = () => setConfirming(null);
+  const preview = {
+    title,
+    body,
+    category,
+    priority: priority || urgent ? ('PRIORITY' as const) : ('NORMAL' as const),
+    pinned,
+    linkUrl: linkUrl.trim() || null,
+    linkLabel: linkLabel.trim() || null,
+    publishedAt: null,
+  };
+  const submitLabel = editing
+    ? 'Save changes'
+    : mode === 'PUBLISH'
+      ? 'Send to subscribers'
+      : mode === 'SCHEDULE'
+        ? 'Schedule'
+        : 'Save draft';
 
   return (
     <Dialog
       open
       wide
+      sheet
       onOpenChange={(o) => !o && onClose()}
       title={editing ? 'Edit announcement' : 'New announcement'}
       description={
         editing?.everPublished
           ? 'Already sent. Edits change what the News tab shows; the alert that went out stays as it was.'
-          : 'Plain text. Goes to every subscriber with access.'
+          : 'Plain text. Goes to every subscriber with access, as an alert and on the News tab.'
+      }
+      footer={
+        <div className="flex w-full flex-col gap-2">
+          <FormError error={save.error} />
+          {confirming !== null ? (
+            <div role="alert" className="flex flex-col gap-2 rounded-lg border border-update/40 bg-update-soft p-3">
+              <p className="text-sm font-semibold text-update">
+                {mode === 'PUBLISH'
+                  ? 'Send it now to every subscriber with access?'
+                  : `Schedule it for ${formatDateTime(new Date(publishAt).toISOString())}?`}
+              </p>
+              <p className="text-[13px] text-text">
+                {placeholders.length > 0 && `It still contains ${placeholders.join(', ')}. `}
+                It goes out as an alert and on the News tab. An alert cannot be called back once sent.
+              </p>
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button size="lg" onClick={() => setConfirming(null)}>
+                  Back to editing
+                </Button>
+                <Button size="lg" variant="primary" loading={save.isPending} onClick={() => save.mutate(confirming)}>
+                  {mode === 'PUBLISH' ? 'Yes, send now' : 'Yes, schedule'}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button type="submit" form={formId} variant="primary" size="lg" className="w-full" loading={save.isPending}>
+              {submitLabel}
+            </Button>
+          )}
+        </div>
       }
     >
-      <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-        {!editing && (templates.data?.templates.length ?? 0) > 0 && (
-          <div className="flex flex-wrap gap-2" aria-label="Templates">
-            {templates.data?.templates
-              .filter((t) => t.active)
-              .map((t) => (
-                <Button
-                  key={t.id}
-                  size="sm"
+      <form id={formId} onSubmit={submit} onChange={edited} className="flex flex-col gap-4" noValidate>
+        {!editing && (templates.data?.templates.filter((t) => t.active).length ?? 0) > 0 && (
+          <div>
+            <p className="mb-1.5 text-[13px] font-medium text-muted" id={`${formId}-templates`}>
+              Start from a template
+            </p>
+            <div className="flex flex-wrap gap-2" role="group" aria-labelledby={`${formId}-templates`}>
+              {templates.data?.templates
+                .filter((t) => t.active)
+                .map((t) => (
+                  <Button key={t.id} size="sm" className="max-md:min-h-11" onClick={() => applyTemplate(t)}>
+                    {t.name}
+                  </Button>
+                ))}
+            </div>
+            {replaced && (
+              <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[13px] text-muted" role="status">
+                Started from “{replaced.name}”; your earlier text was replaced.
+                <button
+                  type="button"
+                  className="min-h-11 font-semibold text-text underline underline-offset-2 md:min-h-0"
                   onClick={() => {
-                    setTitle(t.title);
-                    setBody(t.body);
-                    setCategory(t.category);
+                    setTitle(replaced.title);
+                    setBody(replaced.body);
+                    setCategory(replaced.category);
+                    setReplaced(null);
                   }}
                 >
-                  {t.name}
-                </Button>
-              ))}
+                  Undo
+                </button>
+              </p>
+            )}
           </div>
         )}
-        <Field label="Title" required error={errors.title}>
-          {(c) => <Input {...c} maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} />}
+        <Field label="Title" required error={errors.title} hint={<Counter value={title} max={120} />}>
+          {(c) => (
+            <Input
+              {...c}
+              maxLength={120}
+              autoFocus={!editing}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          )}
         </Field>
-        <Field label="Message" required error={errors.body}>
+        <Field label="Message" required error={errors.body} hint={<Counter value={body} max={2000} />}>
           {(c) => <Textarea {...c} rows={5} maxLength={2000} value={body} onChange={(e) => setBody(e.target.value)} />}
         </Field>
         {placeholders.length > 0 && (
@@ -198,24 +290,24 @@ function Composer({ editing, onClose }: { editing: AdminAnnouncement | null; onC
             Replace {placeholders.join(', ')} before sending.
           </p>
         )}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Category">
-            {(c) => (
-              <Select {...c} value={category} onChange={(e) => setCategory(e.target.value as AnnouncementCategory)}>
-                {ANNOUNCEMENT_CATEGORIES.map((v) => (
-                  <option key={v} value={v}>
-                    {ANNOUNCEMENT_CATEGORY_LABELS[v]}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-          <Field label="Remove from the News tab after" hint="Optional.">
-            {(c) => (
-              <Input {...c} type="datetime-local" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
-            )}
-          </Field>
-        </div>
+        <Field label="Category">
+          {(c) => (
+            <Select
+              {...c}
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value as AnnouncementCategory);
+                edited();
+              }}
+            >
+              {ANNOUNCEMENT_CATEGORIES.map((v) => (
+                <option key={v} value={v}>
+                  {ANNOUNCEMENT_CATEGORY_LABELS[v]}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
         <div className="rounded-lg border border-line px-3">
           <Switch
             label="Priority alert"
@@ -223,28 +315,84 @@ function Composer({ editing, onClose }: { editing: AdminAnnouncement | null; onC
               urgent ? 'Urgent announcements are always priority alerts.' : 'Louder alert, highlighted on the News tab.'
             }
             checked={priority || urgent}
-            onChange={setPriority}
+            disabled={urgent}
+            onChange={(v) => {
+              setPriority(v);
+              edited();
+            }}
           />
-          <Switch label="Pin to the top" checked={pinned} onChange={setPinned} />
+          <Switch
+            label="Pin to the top"
+            description="Stays above newer announcements until unpinned."
+            checked={pinned}
+            onChange={(v) => {
+              setPinned(v);
+              edited();
+            }}
+          />
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Link" hint="Optional. Must start with https://" error={errors.linkUrl}>
-            {(c) => <Input {...c} inputMode="url" value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} />}
-          </Field>
-          <Field label="Button text" hint="Optional, such as Read more.">
-            {(c) => <Input {...c} maxLength={40} value={linkLabel} onChange={(e) => setLinkLabel(e.target.value)} />}
-          </Field>
+        <div className="border-t border-line pt-3">
+          <button
+            type="button"
+            aria-expanded={moreOpen}
+            aria-controls={`${formId}-more`}
+            onClick={() => setMoreOpen((v) => !v)}
+            className="-mx-1 flex min-h-11 w-[calc(100%+0.5rem)] items-center justify-between gap-2 rounded px-1 text-left text-[13px] font-medium text-muted hover:text-text"
+          >
+            <span>
+              Link and removal date
+              {!moreOpen && (linkUrl.trim() || expiresAt) && <span className="ml-1.5 text-text">· set</span>}
+            </span>
+            <ChevronDown className={clsx('size-4 transition-transform', moreOpen && 'rotate-180')} aria-hidden />
+          </button>
+          {moreOpen && (
+            <div id={`${formId}-more`} className="mt-2 flex flex-col gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Link" hint="Optional. Must start with https://" error={errors.linkUrl}>
+                  {(c) => (
+                    <Input
+                      {...c}
+                      type="url"
+                      inputMode="url"
+                      placeholder="https://"
+                      value={linkUrl}
+                      onChange={(e) => setLinkUrl(e.target.value)}
+                    />
+                  )}
+                </Field>
+                <Field label="Button text" hint="Optional, such as Read more.">
+                  {(c) => (
+                    <Input {...c} maxLength={40} value={linkLabel} onChange={(e) => setLinkLabel(e.target.value)} />
+                  )}
+                </Field>
+              </div>
+              <Field label="Remove from the News tab after" hint="Optional." error={errors.expiresAt}>
+                {(c) => (
+                  <Input
+                    {...c}
+                    type="datetime-local"
+                    value={expiresAt}
+                    onChange={(e) => setExpiresAt(e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+          )}
         </div>
         {!editing && (
-          <Field label="When">
-            {(c) => (
-              <Select {...c} value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
-                <option value="PUBLISH">Send now</option>
-                <option value="SCHEDULE">Schedule</option>
-                <option value="DRAFT">Save as a draft</option>
-              </Select>
-            )}
-          </Field>
+          <Segmented<'PUBLISH' | 'SCHEDULE' | 'DRAFT'>
+            label="When"
+            value={mode}
+            onChange={(v) => {
+              setMode(v);
+              edited();
+            }}
+            options={[
+              { value: 'PUBLISH', label: 'Send now' },
+              { value: 'SCHEDULE', label: 'Schedule' },
+              { value: 'DRAFT', label: 'Draft' },
+            ]}
+          />
         )}
         {(mode === 'SCHEDULE' || editing?.status === 'SCHEDULED') && (
           <Field label="Publish at (your local time)" error={errors.publishAt}>
@@ -253,32 +401,107 @@ function Composer({ editing, onClose }: { editing: AdminAnnouncement | null; onC
             )}
           </Field>
         )}
-        <section aria-label="Preview" className="rounded-xl border border-line bg-bg p-4">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-subtle">Preview</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={TONE[category]}>{ANNOUNCEMENT_CATEGORY_LABELS[category]}</Badge>
-            {pinned && <Pin className="size-3.5 text-muted" aria-label="Pinned" />}
-            {(priority || urgent) && category !== 'URGENT' && <Badge tone="update">Priority</Badge>}
-          </div>
-          <p className="mt-2 font-semibold">{title || 'Title'}</p>
-          <p className="mt-1 whitespace-pre-wrap text-sm">{body || 'Your message appears here.'}</p>
-          {linkUrl && (
-            <span className="mt-2 inline-flex items-center gap-1 rounded-lg border border-line-strong px-3 py-1.5 text-sm font-semibold">
-              {linkLabel || 'Open link'} <ExternalLink className="size-3.5" aria-hidden />
-            </span>
-          )}
+        <section aria-label="Preview" className="flex flex-col gap-2 border-t border-line pt-4">
+          <p className="text-[13px] font-medium text-muted">What subscribers will see</p>
+          <AnnouncementCard item={preview} headingLevel={3} />
         </section>
-        <FormError error={save.error} />
-        <Button type="submit" variant="primary" size="lg" loading={save.isPending}>
-          {editing
-            ? 'Save changes'
-            : mode === 'PUBLISH'
-              ? 'Send to subscribers'
-              : mode === 'SCHEDULE'
-                ? 'Schedule'
-                : 'Save draft'}
-        </Button>
       </form>
+    </Dialog>
+  );
+}
+
+type Pending =
+  | { kind: 'publish'; a: AdminAnnouncement }
+  | { kind: 'purge'; a: AdminAnnouncement }
+  | { kind: 'bulk'; action: 'ARCHIVE' | 'RESTORE' | 'DELETE'; count: number };
+
+/** A deliberate second step for anything that sends, or removes for good. */
+function ConfirmSheet({
+  pending,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  pending: Pending | null;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const [typed, setTyped] = useState('');
+  const words =
+    pending?.kind === 'bulk'
+      ? { ARCHIVE: 'Archive', RESTORE: 'Restore', DELETE: 'Move to the bin' }[pending.action]
+      : '';
+  const title =
+    pending?.kind === 'publish'
+      ? 'Send it now?'
+      : pending?.kind === 'purge'
+        ? 'Delete it permanently?'
+        : pending
+          ? `${words}: ${pending.count} announcement${pending.count === 1 ? '' : 's'}?`
+          : '';
+  const description =
+    pending?.kind === 'publish'
+      ? `“${pending.a.title}” goes to every subscriber with access, as an alert and on the News tab.`
+      : pending?.kind === 'purge'
+        ? 'It was never sent, so it can be removed completely. This cannot be undone.'
+        : pending?.kind === 'bulk' && pending.action === 'DELETE'
+          ? 'They move to the bin, where they can be restored.'
+          : undefined;
+  const needsWord = pending?.kind === 'purge';
+  return (
+    <Dialog
+      open={pending !== null}
+      sheet
+      onOpenChange={(o) => {
+        if (!o) {
+          setTyped('');
+          onCancel();
+        }
+      }}
+      title={title}
+      description={description}
+      footer={
+        <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button
+            size="lg"
+            onClick={() => {
+              setTyped('');
+              onCancel();
+            }}
+          >
+            Keep as it is
+          </Button>
+          <Button
+            size="lg"
+            variant={pending?.kind === 'publish' ? 'primary' : pending?.kind === 'purge' ? 'danger' : 'secondary'}
+            loading={busy}
+            disabled={needsWord && typed.trim().toUpperCase() !== 'DELETE'}
+            onClick={() => {
+              setTyped('');
+              onConfirm();
+            }}
+          >
+            {pending?.kind === 'publish' ? 'Send now' : pending?.kind === 'purge' ? 'Delete permanently' : words}
+          </Button>
+        </div>
+      }
+    >
+      {needsWord ? (
+        <Field label="Type DELETE to confirm">
+          {(c) => (
+            <Input
+              {...c}
+              autoComplete="off"
+              autoCapitalize="characters"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+            />
+          )}
+        </Field>
+      ) : (
+        <span />
+      )}
     </Dialog>
   );
 }
@@ -333,11 +556,11 @@ export default function AnnouncementsPage() {
     onError: (error: Error) => toast.error(error.message),
   });
 
-  const purge = (a: AdminAnnouncement) => {
-    const typed = window.prompt(
-      `This announcement was never sent, so it can be removed completely. Type DELETE to confirm.`,
-    );
-    if (typed?.trim().toUpperCase() === 'DELETE') act.mutate({ a, action: 'purge' });
+  const [pending, setPending] = useState<Pending | null>(null);
+  const confirm = () => {
+    if (!pending) return;
+    if (pending.kind === 'bulk') bulk.mutate(pending.action, { onSettled: () => setPending(null) });
+    else act.mutate({ a: pending.a, action: pending.kind }, { onSettled: () => setPending(null) });
   };
 
   return (
@@ -351,29 +574,49 @@ export default function AnnouncementsPage() {
           </Button>
         }
       />
-      <div className="mb-3 flex flex-wrap items-center gap-2" role="tablist" aria-label="Show">
-        {VIEWS.map((v) => (
-          <Button
-            key={v.value}
-            size="sm"
-            role="tab"
-            aria-selected={view === v.value}
-            variant={view === v.value ? 'primary' : 'secondary'}
-            onClick={() => {
-              setView(v.value);
-              setSelected(new Set());
-            }}
-          >
-            {v.label} <span className="num opacity-70">{list.data?.counts[v.count] ?? ''}</span>
-          </Button>
-        ))}
-        <Input
-          aria-label="Search announcements"
-          placeholder="Search"
-          className="ml-auto max-w-xs"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+      <div className="mb-3 flex flex-col gap-2 md:flex-row md:items-center">
+        <div
+          className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0 md:pb-0"
+          role="tablist"
+          aria-label="Show"
+        >
+          {VIEWS.map((v) => {
+            const on = view === v.value;
+            return (
+              <button
+                key={v.value}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => {
+                  setView(v.value);
+                  setSelected(new Set());
+                }}
+                className={clsx(
+                  'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-medium transition-colors max-md:min-h-11',
+                  on ? 'border-text bg-raised text-text' : 'border-line text-muted hover:text-text',
+                )}
+              >
+                {v.label}
+                <span className="num text-xs text-subtle">{list.data?.counts[v.count] ?? ''}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="relative md:ml-auto md:w-72">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted"
+            aria-hidden
+          />
+          <Input
+            aria-label="Search announcements"
+            type="search"
+            placeholder="Search titles and messages"
+            className="pl-9"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
       </div>
       {chosen.length > 0 && (
         <div
@@ -389,11 +632,7 @@ export default function AnnouncementsPage() {
               size="sm"
               variant={a === 'DELETE' ? 'danger' : 'secondary'}
               loading={bulk.isPending}
-              onClick={() => {
-                const words = { ARCHIVE: 'Archive', RESTORE: 'Restore', DELETE: 'Move to the bin' }[a];
-                if (window.confirm(`${words}: ${chosen.length} announcement${chosen.length === 1 ? '' : 's'}?`))
-                  bulk.mutate(a);
-              }}
+              onClick={() => setPending({ kind: 'bulk', action: a, count: chosen.length })}
             >
               {{ ARCHIVE: 'Archive', RESTORE: 'Restore', DELETE: 'Move to bin' }[a]}
             </Button>
@@ -406,15 +645,20 @@ export default function AnnouncementsPage() {
       {list.isPending && <Loading rows={3} label="Loading announcements" />}
       {list.isError && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
       {list.data && rows.length === 0 && (
-        <EmptyState title="Nothing here">Create one with New announcement.</EmptyState>
+        <EmptyState
+          icon={<Megaphone className="size-5" aria-hidden />}
+          title={query.trim() ? 'Nothing matches' : 'Nothing here'}
+        >
+          {query.trim() ? 'Try other words.' : 'Create one with New announcement.'}
+        </EmptyState>
       )}
       {rows.length > 0 && (
         <Card className="divide-y divide-line">
           {rows.map((a) => (
-            <div key={a.id} className="flex flex-wrap items-start gap-3 px-4 py-3">
+            <div key={a.id} className="flex flex-wrap items-start gap-3 px-4 py-3.5">
               <input
                 type="checkbox"
-                className="mt-1 size-5"
+                className="mt-1 size-5 shrink-0"
                 aria-label={`Select ${a.title}`}
                 checked={selected.has(a.id)}
                 onChange={(e) =>
@@ -427,32 +671,30 @@ export default function AnnouncementsPage() {
                 }
               />
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone={TONE[a.category]}>{ANNOUNCEMENT_CATEGORY_LABELS[a.category]}</Badge>
-                  {a.pinned && <Pin className="size-3.5 text-muted" aria-label="Pinned" />}
-                  {a.priority === 'PRIORITY' && <Badge tone="update">Priority</Badge>}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge tone={announcementTone(a)}>{ANNOUNCEMENT_CATEGORY_LABELS[a.category]}</Badge>
+                  {a.priority === 'PRIORITY' && a.category !== 'URGENT' && <Badge tone="update">Priority</Badge>}
+                  {a.pinned && (
+                    <span className="inline-flex items-center gap-1 text-xs text-muted">
+                      <Pin className="size-3" aria-hidden /> Pinned
+                    </span>
+                  )}
                 </div>
-                <p className="mt-1 font-semibold">{a.title}</p>
-                <p className="text-xs text-subtle">
+                <p className="mt-1 font-semibold [overflow-wrap:anywhere]">{a.title}</p>
+                <p className="mt-0.5 line-clamp-2 text-[13px] text-muted [overflow-wrap:anywhere]">{a.body}</p>
+                <p className="mt-1 text-xs text-subtle">
                   {statusLine(a)}
                   {a.createdByName ? ` · ${a.createdByName}` : ''}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex w-full flex-wrap gap-1.5 pl-8 md:w-auto md:max-w-xs md:justify-end md:pl-0">
                 {a.allowedActions.includes('EDIT') && (
                   <Button size="sm" onClick={() => setComposing(a)}>
                     Edit
                   </Button>
                 )}
                 {a.allowedActions.includes('PUBLISH') && (
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() =>
-                      window.confirm('Send now to every subscriber with access?') &&
-                      act.mutate({ a, action: 'publish' })
-                    }
-                  >
+                  <Button size="sm" variant="primary" onClick={() => setPending({ kind: 'publish', a })}>
                     Send now
                   </Button>
                 )}
@@ -477,7 +719,7 @@ export default function AnnouncementsPage() {
                   </Button>
                 )}
                 {a.allowedActions.includes('PURGE') && (
-                  <Button size="sm" variant="danger" onClick={() => purge(a)}>
+                  <Button size="sm" variant="danger" onClick={() => setPending({ kind: 'purge', a })}>
                     Delete permanently
                   </Button>
                 )}
@@ -487,6 +729,12 @@ export default function AnnouncementsPage() {
         </Card>
       )}
       {composing && <Composer editing={composing === 'new' ? null : composing} onClose={() => setComposing(null)} />}
+      <ConfirmSheet
+        pending={pending}
+        busy={act.isPending || bulk.isPending}
+        onCancel={() => setPending(null)}
+        onConfirm={confirm}
+      />
     </>
   );
 }

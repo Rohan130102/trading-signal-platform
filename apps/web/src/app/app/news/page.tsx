@@ -1,52 +1,13 @@
 'use client';
 
-import { ANNOUNCEMENT_CATEGORY_LABELS, type AnnouncementsPage, type AnnouncementView } from '@signaldesk/domain';
+import type { AnnouncementsPage, AnnouncementView } from '@signaldesk/domain';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { clsx } from 'clsx';
-import { ExternalLink, EyeOff, Megaphone, Pin } from 'lucide-react';
+import { EyeOff, Megaphone } from 'lucide-react';
 import { useMemo } from 'react';
 import { toast } from 'sonner';
-import { Badge, Button, Card, EmptyState, ErrorState, Loading, PageHeader } from '@/components/ui';
+import { AnnouncementCard } from '@/components/announcement-card';
+import { Button, EmptyState, ErrorState, Loading, PageHeader } from '@/components/ui';
 import { api, queryString } from '@/lib/api';
-import { formatDateTime } from '@/lib/format';
-
-function AnnouncementCard({ item, onHide }: { item: AnnouncementView; onHide: (item: AnnouncementView) => void }) {
-  const urgent = item.category === 'URGENT' || item.priority === 'PRIORITY';
-  return (
-    <Card className={clsx('p-4 sm:p-5', urgent && 'border-update/40')}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {item.pinned && (
-            <Badge>
-              <Pin className="size-3" aria-hidden /> Pinned
-            </Badge>
-          )}
-          <Badge tone={urgent ? 'update' : 'neutral'}>{ANNOUNCEMENT_CATEGORY_LABELS[item.category]}</Badge>
-        </div>
-        <Button variant="ghost" size="sm" onClick={() => onHide(item)} aria-label={`Hide “${item.title}”`}>
-          <EyeOff className="size-4" aria-hidden />
-          Hide
-        </Button>
-      </div>
-      <h2 className="mt-3 font-semibold">{item.title}</h2>
-      <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-muted">{item.body}</p>
-      {item.linkUrl && (
-        <a
-          href={item.linkUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold hover:underline"
-        >
-          {item.linkLabel || 'Open link'} <ExternalLink className="size-3.5" aria-hidden />
-        </a>
-      )}
-      <p className="mt-3 text-xs text-subtle">
-        {formatDateTime(item.publishedAt)}
-        {item.editedAt && ' · edited'}
-      </p>
-    </Card>
-  );
-}
 
 /** Announcements from the desk, as on the phone's News tab. Pinned ones stay on top. */
 export default function NewsPage() {
@@ -89,9 +50,24 @@ export default function NewsPage() {
           New announcements will appear here.
         </EmptyState>
       )}
-      <div className="flex flex-col gap-3">
+      <div className="mx-auto flex max-w-2xl flex-col gap-3">
         {items.map((item) => (
-          <AnnouncementCard key={item.id} item={item} onHide={(i) => void hide(i)} />
+          <AnnouncementCard
+            key={item.id}
+            item={item}
+            action={
+              <Button
+                variant="ghost"
+                size="sm"
+                className="-mr-2 -mt-1 text-muted max-md:min-h-11"
+                onClick={() => void hide(item)}
+                aria-label={`Hide “${item.title}”`}
+              >
+                <EyeOff className="size-4" aria-hidden />
+                <span className="max-sm:sr-only">Hide</span>
+              </Button>
+            }
+          />
         ))}
       </div>
       {board.hasNextPage && (
