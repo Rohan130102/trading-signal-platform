@@ -345,7 +345,13 @@ test('trade actions work from the keyboard, and shortcuts stay out of the way wh
   await expect(dialog.getByLabel('New stop-loss')).toBeFocused();
   await page.keyboard.type(String(entry - 100));
   await page.keyboard.press('Enter');
-  await expect(page.getByText('Current stop-loss')).toBeVisible();
+  // Sent: the sheet closes and the stop-loss panel shows the new price.
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page
+      .getByRole('region', { name: 'Current stop-loss' })
+      .getByText((entry - 100).toLocaleString('en-US', { minimumFractionDigits: 2 })),
+  ).toBeVisible();
 
   // A letter typed into a field is text, not a shortcut.
   await page.keyboard.press('u');
