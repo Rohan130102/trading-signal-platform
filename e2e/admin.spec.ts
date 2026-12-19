@@ -81,8 +81,10 @@ test('complete administrator journey', async ({ page, browser }) => {
     await page.getByRole('button', { name: 'Update SL / Trail SL' }).click();
     await page.getByLabel('New stop-loss').fill(String(entry + 50));
     await page.getByRole('button', { name: 'Update SL and notify' }).click();
-    await expect(page.getByText('Current stop-loss')).toBeVisible();
-    await expect(page.getByText(`Original ${price(entry - 180)}`)).toBeVisible();
+    const stop = page.getByRole('region', { name: 'Current stop-loss' });
+    await expect(stop.getByText(price(entry + 50))).toBeVisible();
+    await expect(stop.getByText('Original', { exact: true })).toBeVisible();
+    await expect(stop.getByText(price(entry - 180))).toBeVisible();
     await expect(page.getByRole('heading', { name: /SL Updated/ })).toBeVisible();
     await expect(page.getByText('By Owner Admin').first()).toBeVisible();
   });
@@ -343,7 +345,13 @@ test('trade actions work from the keyboard, and shortcuts stay out of the way wh
   await expect(dialog.getByLabel('New stop-loss')).toBeFocused();
   await page.keyboard.type(String(entry - 100));
   await page.keyboard.press('Enter');
-  await expect(page.getByText('Current stop-loss')).toBeVisible();
+  // Sent: the sheet closes and the stop-loss panel shows the new price.
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page
+      .getByRole('region', { name: 'Current stop-loss' })
+      .getByText((entry - 100).toLocaleString('en-US', { minimumFractionDigits: 2 })),
+  ).toBeVisible();
 
   // A letter typed into a field is text, not a shortcut.
   await page.keyboard.press('u');
