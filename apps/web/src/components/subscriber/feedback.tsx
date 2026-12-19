@@ -12,8 +12,8 @@ import {
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
-import { ImagePlus, MessageSquareHeart, RotateCw, Star, X } from 'lucide-react';
-import { type FormEvent, useRef, useState } from 'react';
+import { CheckCircle2, ImagePlus, MessageSquareHeart, RotateCw, Star, X } from 'lucide-react';
+import { type FormEvent, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Badge, Button, Card, CardHeader, Dialog, Field, FormError, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -57,7 +57,7 @@ function Stars({ value, onChange }: { value: number | null; onChange: (v: number
             aria-label={`${n} of 5`}
             aria-pressed={value === n}
             onClick={() => onChange(value === n ? null : n)}
-            className="grid size-10 place-items-center rounded-lg hover:bg-neutral-soft"
+            className="grid size-11 place-items-center rounded-lg hover:bg-neutral-soft sm:size-10"
           >
             <Star
               className={clsx('size-6', value !== null && n <= value ? 'fill-gold text-gold' : 'text-subtle')}
@@ -66,7 +66,11 @@ function Stars({ value, onChange }: { value: number | null; onChange: (v: number
           </button>
         ))}
         {value !== null && (
-          <button type="button" onClick={() => onChange(null)} className="ml-1 text-xs text-muted underline">
+          <button
+            type="button"
+            onClick={() => onChange(null)}
+            className="ml-1 min-h-11 px-1 text-xs text-muted underline sm:min-h-0"
+          >
             Clear
           </button>
         )}
@@ -86,6 +90,10 @@ function FeedbackDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
   const [sent, setSent] = useState<{ id: string; screenshot: 'none' | 'uploading' | 'failed' | 'done' } | null>(null);
   const [screenshotError, setScreenshotError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const formId = useId();
+  /** Show what is missing only once they tried to send, or left the message. */
+  const [tried, setTried] = useState(false);
+  const [messageTouched, setMessageTouched] = useState(false);
 
   const reset = () => {
     if (file) URL.revokeObjectURL(file.url);
@@ -95,6 +103,8 @@ function FeedbackDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
     setFile(null);
     setSent(null);
     setScreenshotError(null);
+    setTried(false);
+    setMessageTouched(false);
     setKey(crypto.randomUUID());
   };
 
@@ -126,9 +136,18 @@ function FeedbackDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
     },
   });
 
-  const valid = category !== null && message.trim().length >= MESSAGE_MIN && message.trim().length <= MESSAGE_MAX;
+  const length = message.trim().length;
+  const valid = category !== null && length >= MESSAGE_MIN && length <= MESSAGE_MAX;
+  const categoryError = tried && category === null ? 'Choose what it is about.' : null;
+  const messageError =
+    (tried || messageTouched) && length < MESSAGE_MIN
+      ? length === 0
+        ? 'Write a few words.'
+        : `A little more, please: at least ${MESSAGE_MIN} characters.`
+      : null;
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
+    setTried(true);
     if (valid && !submit.isPending) submit.mutate();
   };
 
@@ -140,13 +159,43 @@ function FeedbackDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
   return (
     <Dialog
       open={open}
+      sheet
       onOpenChange={close}
       title={sent ? 'Thank you' : 'Send feedback'}
-      description={sent ? undefined : 'Private: only the SignalEx team reads it. Other members never see it.'}
+      description={
+        sent
+          ? undefined
+          : 'Private: only the SignalEx team reads it. Other members never see it. Your name and account come with it, so there is nothing else to fill in.'
+      }
+      footer={
+        sent ? (
+          <Button variant="primary" size="lg" className="w-full" onClick={() => close(false)}>
+            Done
+          </Button>
+        ) : (
+          <div className="flex w-full flex-col gap-2">
+            <FormError error={submit.error} />
+            <Button
+              type="submit"
+              form={formId}
+              variant="primary"
+              size="lg"
+              className="w-full"
+              loading={submit.isPending}
+            >
+              Send feedback
+            </Button>
+          </div>
+        )
+      }
     >
       {sent ? (
         <div className="flex flex-col gap-3" role="status">
-          <p className="text-sm">Your feedback reached the team. You can see where it stands under Account.</p>
+          <CheckCircle2 className="size-9 text-success" aria-hidden />
+          <p className="text-sm">
+            Your feedback reached the team. You can see where it stands under Account: New, then Reviewed, then
+            Resolved.
+          </p>
           {sent.screenshot === 'uploading' && <p className="text-sm text-muted">Adding your screenshot…</p>}
           {sent.screenshot === 'failed' && file && (
             <div className="rounded-lg bg-stop-soft p-3 text-sm text-stop">
@@ -157,35 +206,41 @@ function FeedbackDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
               </Button>
             </div>
           )}
-          <Button variant="primary" onClick={() => close(false)}>
-            Done
-          </Button>
         </div>
       ) : (
-        <form onSubmit={onSubmit} className="flex flex-col gap-4">
-          <fieldset>
+        <form id={formId} onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+          <fieldset aria-describedby={categoryError ? `${formId}-category-error` : undefined}>
             <legend className="mb-1.5 text-[13px] font-medium text-muted">What is it about?</legend>
             <div className="flex flex-wrap gap-1.5">
               {FEEDBACK_CATEGORIES.map((c) => (
-                <button
+                <label
                   key={c}
-                  type="button"
-                  aria-pressed={category === c}
-                  onClick={() => setCategory(c)}
                   className={clsx(
-                    'min-h-9 rounded-full border px-3 text-[13px] transition-colors',
+                    'relative inline-flex min-h-11 cursor-pointer select-none items-center rounded-full border px-3.5 text-[13px] transition-colors has-focus-visible:outline-2 has-focus-visible:outline-text sm:min-h-9',
                     category === c
-                      ? 'border-gold/60 bg-gold-soft text-text'
+                      ? 'border-gold/60 bg-gold-soft font-medium text-text'
                       : 'border-line text-muted hover:border-line-strong hover:text-text',
                   )}
                 >
+                  <input
+                    type="radio"
+                    name={`${formId}-category`}
+                    className="sr-only"
+                    checked={category === c}
+                    onChange={() => setCategory(c)}
+                  />
                   {FEEDBACK_CATEGORY_LABELS[c]}
-                </button>
+                </label>
               ))}
             </div>
+            {categoryError && (
+              <p id={`${formId}-category-error`} className="mt-1.5 text-[13px] text-stop" role="alert">
+                {categoryError}
+              </p>
+            )}
           </fieldset>
           <Stars value={rating} onChange={setRating} />
-          <Field label="Your message" hint={`${message.trim().length} / ${MESSAGE_MAX}`}>
+          <Field label="Your message" error={messageError} hint={`${length} / ${MESSAGE_MAX}`}>
             {(c) => (
               <Textarea
                 {...c}
@@ -193,6 +248,7 @@ function FeedbackDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
                 maxLength={MESSAGE_MAX}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
+                onBlur={() => setMessageTouched(true)}
                 placeholder="What works, what does not, what you would like to see…"
               />
             )}
@@ -237,16 +293,11 @@ function FeedbackDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
                 </Button>
               </div>
             ) : (
-              <Button type="button" onClick={() => input.current?.click()}>
+              <Button type="button" className="max-md:min-h-11" onClick={() => input.current?.click()}>
                 <ImagePlus className="size-4" aria-hidden /> Add a screenshot (optional)
               </Button>
             )}
           </div>
-          <FormError error={submit.error} />
-          <Button type="submit" variant="primary" size="lg" loading={submit.isPending} disabled={!valid}>
-            Send feedback
-          </Button>
-          {!category && <p className="-mt-2 text-xs text-subtle">Choose what it is about to send.</p>}
         </form>
       )}
     </Dialog>
