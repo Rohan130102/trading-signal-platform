@@ -8,7 +8,7 @@ export const ADMIN_STATE = resolve(import.meta.dirname, '.auth/admin.json');
 export const PASSWORD = 'a-long-subscriber-passphrase';
 const BASE = WEB_ORIGIN;
 
-export function adminState(): { login: string; temp: string; databaseUrl: string } {
+export function adminState(): { login: string; temp: string; databaseUrl: string; downloadsDir: string } {
   return JSON.parse(readFileSync(resolve(import.meta.dirname, '.state/admin.json'), 'utf8'));
 }
 

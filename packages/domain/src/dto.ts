@@ -277,6 +277,20 @@ export interface PublicInfo {
   signupOpen: boolean;
   /** Sign-up is open and a code can be emailed. When false the sign-up screen says so before asking anything. */
   signupAvailable: boolean;
+  /** The Android app to download from the website. Null when the server has none to offer. */
+  androidApp: AndroidAppDownload | null;
+}
+
+/** An APK published on the server, for phones that do not have the app yet. */
+export interface AndroidAppDownload {
+  /** The app's version, such as 1.0.0, when the publisher recorded it. */
+  version: string | null;
+  sizeBytes: number;
+  /** SHA-256 of the file in hex, so anyone can check what they downloaded. */
+  sha256: string;
+  publishedAt: string;
+  /** A path on this site. It never changes for the same file. */
+  url: string;
 }
 
 /** One finished trade on the public page. Times are when the desk published, activated and closed it. */

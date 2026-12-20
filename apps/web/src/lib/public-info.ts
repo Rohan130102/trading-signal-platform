@@ -18,6 +18,7 @@ const FALLBACK: PublicInfo = {
   // Unknown while the API is unreachable: the form is shown, and the server's answer explains any problem.
   signupOpen: true,
   signupAvailable: true,
+  androidApp: null,
 };
 
 /** A server-side read, so public pages still render if the API is briefly unavailable. */

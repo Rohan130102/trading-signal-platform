@@ -146,6 +146,26 @@ only a file named `rollback`: phones go back to the code inside their APK. Delet
 before it for phones that have not yet downloaded it. Keep older folders for a day or two; a phone that started
 downloading one finishes from it.
 
+## Android app download
+
+The website's Download page (`/download`, linked from the home page and the footer) offers the newest APK in
+`app-downloads/android/` next to `docker-compose.yml`. With no APK there, the page says the app isn't available and
+the links are hidden. Installed apps never need it: they take everything that isn't native as an update.
+
+Publish an APK under a temporary name and rename it into place, as for updates, so a half-copied file is never offered.
+`release.json` is optional and puts the version on the page and in the file name:
+
+```bash
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+ssh server "mkdir -p ~/signaldesk/app-downloads/android/.incoming-$STAMP"
+scp app-release.apk server:signaldesk/app-downloads/android/.incoming-$STAMP/app.apk
+ssh server "echo '{\"version\": \"1.0.0\"}' > ~/signaldesk/app-downloads/android/.incoming-$STAMP/release.json && mv ~/signaldesk/app-downloads/android/.incoming-$STAMP ~/signaldesk/app-downloads/android/$STAMP"
+```
+
+Offer only an APK whose fingerprint (`unzip -p app-release.apk assets/fingerprint`) matches the updates being
+published, so a new install gets the same screens as everyone else. Each file keeps its address until its folder is
+deleted; deleting the newest folder brings back the one before it. The page shows the file's SHA-256.
+
 ## Moving to a new address
 
 1. Point the new name at the server, next to the old one.

@@ -12,3 +12,6 @@ e2e/.auth
 e2e/.state
 e2e/screenshots
 apps/api/src/generated
+# Published app updates and APKs live beside the stack on the server, never in the image.
+app-updates
+app-downloads

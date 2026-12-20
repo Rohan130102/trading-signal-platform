@@ -1,10 +1,12 @@
-import { mkdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
 import {
   ADMIN_STATE,
   actViaApi,
   adminApi,
+  adminState,
   createSubscriberViaApi,
   nextPrice,
   publishViaApi,
@@ -167,6 +169,7 @@ test('public screens fit the screen', async ({ page }, info) => {
     ['/', 'home'],
     ['/login', 'login'],
     ['/disclosures', 'disclosures'],
+    ['/download', 'download'],
   ] as const) {
     await page.goto(path);
     await capture(page, name, info.project.name);
@@ -175,11 +178,48 @@ test('public screens fit the screen', async ({ page }, info) => {
 
 test('nothing scrolls sideways even at 320px wide', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
-  for (const path of ['/', '/login', '/disclosures']) {
+  for (const path of ['/', '/login', '/disclosures', '/download']) {
     await page.goto(path);
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(0);
   }
+});
+
+test('the Android app: found from the home page, downloaded on a phone, and hidden when there is none', async ({
+  page,
+}) => {
+  const { downloadsDir } = adminState();
+  const published = readFileSync(join(downloadsDir, 'android', '20261220T120000Z', 'app.apk'));
+
+  await page.goto('/');
+  await page.getByTestId('android-app-link').click();
+  await expect(page).toHaveURL(/\/download$/);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('for Android');
+  await expect(page.getByText(/Version 1\.0\.0 · 0\.3 MB · published/)).toBeVisible();
+  await expect(page.getByText(createHash('sha256').update(published).digest('hex'))).toBeAttached();
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('android-download').click()]);
+  expect(download.suggestedFilename()).toMatch(/^[A-Za-z0-9-]+-1\.0\.0\.apk$/);
+  const saved = await download.path();
+  expect(readFileSync(saved).equals(published)).toBe(true);
+
+  // With no APK on the server, the page says so and the home page offers nothing.
+  renameSync(join(downloadsDir, 'android'), join(downloadsDir, 'android-away'));
+  try {
+    await page.goto('/download');
+    await expect(page.getByTestId('android-unavailable')).toBeVisible();
+    await expect(page.getByTestId('android-download')).toHaveCount(0);
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByTestId('android-app-link')).toHaveCount(0);
+  } finally {
+    renameSync(join(downloadsDir, 'android-away'), join(downloadsDir, 'android'));
+  }
+
+  // Opened from inside the phone app, the home page never offers the app again.
+  await page.goto('/?from=app');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByTestId('android-app-link')).toHaveCount(0);
 });

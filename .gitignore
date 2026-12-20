@@ -26,6 +26,9 @@ apps/mobile/dist/
 *.apk
 *.aab
 *.ipa
+# Published app updates and APKs, kept beside the stack on the server
+/app-updates/
+/app-downloads/
 
 # Signing material and service credentials must never be committed
 *.jks

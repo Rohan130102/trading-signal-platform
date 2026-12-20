@@ -42,6 +42,7 @@ export function PublicFooter({
   supportContact,
   regulatoryStatement,
   results,
+  android,
   visitor = 'guest',
 }: {
   name?: string;
@@ -49,6 +50,8 @@ export function PublicFooter({
   supportContact?: string;
   regulatoryStatement?: string;
   results?: boolean;
+  /** The server has an APK to offer. Never shown inside the phone app. */
+  android?: boolean;
   visitor?: Visitor;
 }) {
   return (
@@ -67,6 +70,11 @@ export function PublicFooter({
           <Link href="/disclosures" className="hover:text-text">
             Risk disclosure and privacy
           </Link>
+          {android && visitor !== 'app' && (
+            <Link href="/download" className="hover:text-text">
+              Android app
+            </Link>
+          )}
           <FooterAccount visitor={visitor} />
           {supportContact && <span>Contact: {supportContact}</span>}
         </div>

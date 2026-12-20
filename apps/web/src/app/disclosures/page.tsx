@@ -39,6 +39,7 @@ export default async function DisclosuresPage({
         legalEntityName={info.legalEntityName}
         supportContact={info.supportContact}
         results={info.publicResultsAvailable}
+        android={info.androidApp !== null}
         visitor={visitor}
       />
     </div>

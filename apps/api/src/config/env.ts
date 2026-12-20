@@ -102,6 +102,8 @@ const schema = z
      * (apps/mobile/code-signing), so the app refuses anything this key did not sign. Never commit it.
      */
     APP_UPDATES_SIGNING_KEY: blankAsUnset,
+    /** Folder of Android APKs the website offers for download (see AppDownloadsService). Unset: none is offered. */
+    APP_DOWNLOADS_DIR: blankAsUnset,
   })
   .superRefine((env, ctx) => {
     if (env.PUSH_TRANSPORT === 'webpush' && (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT)) {
