@@ -154,6 +154,7 @@ describe('signal filters', () => {
       direction: null,
       status: 'ALL',
       tradeType: null,
+      method: null,
     });
     expect(normaliseFilter(null)).toEqual(EMPTY_SIGNAL_FILTER);
   });
@@ -172,7 +173,10 @@ describe('signal filters', () => {
       symbols: ['XAU/USD'],
       visibility: 'HIDDEN',
     });
-    expect(signalsQuerySchema.safeParse({ symbols: 'bad symbol' }).success).toBe(false);
+    // Spaces are allowed in symbols now ("NIFTY 50"); markup and control characters still are not.
+    expect(signalsQuerySchema.safeParse({ symbols: 'bad<symbol>' }).success).toBe(false);
+    expect(signalsQuerySchema.safeParse({ symbols: 'bad\u0007symbol' }).success).toBe(false);
+    expect(signalsQuerySchema.parse({ symbols: 'NIFTY 50,S&P 500' }).symbols).toEqual(['NIFTY 50', 'S&P 500']);
   });
 });
 

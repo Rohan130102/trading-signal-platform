@@ -166,6 +166,35 @@ test('keyboard-only publishing takes five keystroke groups', async ({ page }) =>
   expect(mine.targets[0].price).toBe(String(entry - 150));
 });
 
+test('options on a phone: Buy Call keeps the cursor where it is, and an early review goes to the first gap', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/admin/compose');
+  await page.getByRole('radio', { name: /^BTC\/USD/ }).check({ force: true });
+  await page.getByTestId('trading-method').getByText('Options', { exact: true }).click();
+  const grid = page.getByTestId('option-strategy');
+  await expect(grid.getByRole('radio')).toHaveCount(4);
+  // The reported fault: choosing Buy Call jumped straight to the entry, past the contract.
+  await grid.getByText('Buy Call').click();
+  await expect(grid.getByRole('radio', { name: /Buy Call/ })).toBeChecked();
+  await expect(page.getByLabel('Entry premium')).not.toBeFocused();
+  await expect(page.getByLabel('Entry premium')).toHaveValue('');
+
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await expect(page.getByTestId('composer-blocker')).toHaveText('Choose the expiry date.');
+  await expect(page.getByLabel('Expiry')).toBeFocused();
+  const expiry = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+  await page.getByLabel('Expiry').fill(expiry);
+  await page.getByLabel('Strike').fill('100000');
+  await expect(page.getByTestId('contract-preview')).toContainText('BUY BTC/USD 100000 CALL · Expiry');
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await expect(page.getByTestId('composer-blocker')).toHaveText('Enter the entry premium.');
+  await expect(page.getByLabel('Entry premium')).toBeFocused();
+  // Nothing was published on the way.
+  await expect(page.getByRole('heading', { name: /Published as/ })).toHaveCount(0);
+});
+
 test('duplicate protection: a double click publishes one signal', async ({ page }) => {
   const api = await adminApi();
   const entry = nextPrice();
@@ -222,13 +251,19 @@ test('invalid prices are caught before review, and SELL arithmetic is right', as
   await page.getByRole('radio', { name: /SELL/ }).check({ force: true });
   await page.getByLabel('Entry price').fill('abc');
   await expect(page.getByText('Enter a plain number')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Review and publish/ })).toBeDisabled();
+  // Review stays pressable: it opens nothing, says what is wrong and puts the cursor on the price to fix.
+  await page.getByRole('button', { name: /Review and publish/ }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByTestId('composer-blocker')).toContainText('plain number');
+  await expect(page.getByLabel('Entry price')).toBeFocused();
   await page.getByLabel('Entry price').fill('3300.123');
   await expect(page.getByRole('alert').filter({ hasText: 'Entry allows at most 2 decimal places' })).toBeVisible();
   await expect(page.getByText(/Stop-loss allows at most/)).toHaveCount(0);
   await page.getByLabel('Entry price').fill('100');
-  await expect(page.getByText(/must be greater than zero/)).toBeVisible();
-  await expect(page.getByRole('button', { name: /Review and publish/ })).toBeDisabled();
+  await expect(page.getByText(/must be greater than zero/).first()).toBeVisible();
+  await page.getByRole('button', { name: /Review and publish/ }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByTestId('composer-blocker')).toBeVisible();
 });
 
 test('entry range uses the conservative convention and explains itself', async ({ page }) => {

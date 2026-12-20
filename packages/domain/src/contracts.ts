@@ -21,8 +21,17 @@ import {
   TRADE_TYPES,
 } from './trade-type.js';
 import { TRAIL_INSTRUCTION_PRESETS } from './stop-loss.js';
-import { optionContractSchema } from './options.js';
+import { OPTION_LABEL_STYLES, optionContractSchema } from './options.js';
 import { BROKERAGE_MODELS, INSTRUMENT_TYPES, ROI_MODELS } from './returns.js';
+import { TRADING_METHODS } from './instrument.js';
+import {
+  cleanDisplayName,
+  cleanSymbol,
+  DISPLAY_NAME_MAX,
+  SYMBOL_MAX,
+  validateDisplayName,
+  validateSymbol,
+} from './trading-methods.js';
 
 /**
  * Request contracts shared by the API (authoritative validation) and the web app (inline feedback).
@@ -73,22 +82,63 @@ export const mfaCodeSchema = z.strictObject({
 
 /* ---------- Instruments ---------- */
 
+/** A symbol as typed, kept in its own format (BTC/USD, NIFTY 50, S&P 500, BRK.B); refused if it has a bad character. */
+export const symbolSchema = z
+  .string()
+  .max(SYMBOL_MAX * 2)
+  .transform(cleanSymbol)
+  .superRefine((value, ctx) => {
+    for (const issue of validateSymbol(value)) ctx.addIssue({ code: 'custom', message: issue.message });
+  });
+
+export const displayNameSchema = z
+  .string()
+  .max(DISPLAY_NAME_MAX * 2)
+  .transform(cleanDisplayName)
+  .superRefine((value, ctx) => {
+    for (const issue of validateDisplayName(value)) ctx.addIssue({ code: 'custom', message: issue.message });
+  });
+
+/**
+ * The options setup of an instrument: premium prices, venue and call/put naming, automatic levels on the premium
+ * (optional: without them levels are typed), lot size, charges and the margin of a sold lot. Missing charges or
+ * margin are never zero: returns that need them show as not configured.
+ */
+export const optionsSetupSchema = z.strictObject({
+  exchange: z.string().trim().max(40).nullable().default(null),
+  labels: z.enum(OPTION_LABEL_STYLES).default('CALL_PUT'),
+  pricePrecision: z.number().int().min(0).max(8),
+  tickSize: priceSchema,
+  pointSize: priceSchema.default('1'),
+  defaultTargetPoints: pointsSchema.nullable().default(null),
+  defaultStopPoints: pointsSchema.nullable().default(null),
+  defaultTarget2Points: pointsSchema.nullable().default(null),
+  defaultTarget3Points: pointsSchema.nullable().default(null),
+  lotSize: priceSchema.nullable().default(null),
+  brokerageModel: z.enum(BROKERAGE_MODELS).nullable().default(null),
+  brokerageRoundTripPct: priceSchema.nullable().default(null),
+  brokerageEntryPct: priceSchema.nullable().default(null),
+  brokerageExitPct: priceSchema.nullable().default(null),
+  brokerageFixed: priceSchema.nullable().default(null),
+  referenceMargin: priceSchema.nullable().default(null),
+});
+export type OptionsSetupInput = z.infer<typeof optionsSetupSchema>;
+
 export const instrumentSchema = z.strictObject({
-  symbol: z
-    .string()
-    .trim()
-    .min(2)
-    .max(24)
-    .regex(/^[A-Z0-9/._-]+$/, 'Use capitals, digits and / . _ -'),
-  displayName: z.string().trim().min(1).max(80),
-  /** The instrument type. Options (index or stock) carry a contract on each trade. */
+  symbol: symbolSchema,
+  displayName: displayNameSchema,
+  /**
+   * What the instrument is (ASSET_CLASSES). The option types of older admin apps are still accepted: the API turns
+   * them into an index or equity with options switched on.
+   */
   assetClass: z.enum(INSTRUMENT_TYPES),
   quoteCurrency: z.string().trim().min(2).max(8),
   pricePrecision: z.number().int().min(0).max(8),
   tickSize: priceSchema,
   pointSize: priceSchema,
-  defaultTargetPoints: pointsSchema,
-  defaultStopPoints: pointsSchema,
+  /** Regular automatic levels. Required while regular trading is on. */
+  defaultTargetPoints: pointsSchema.nullable(),
+  defaultStopPoints: pointsSchema.nullable(),
   defaultTarget2Points: pointsSchema.nullable().default(null),
   defaultTarget3Points: pointsSchema.nullable().default(null),
   contractMultiplier: priceSchema.nullable().default(null),
@@ -111,8 +161,27 @@ export const instrumentSchema = z.strictObject({
   brokerageFixed: priceSchema.nullable().optional(),
   lotSize: priceSchema.nullable().optional(),
   referenceMargin: priceSchema.nullable().optional(),
+  /**
+   * Trading methods, switched on independently; at least one while active. Older admin apps send neither: the stored
+   * switches stay as they are (a new instrument gets regular trading, or options only for an option type).
+   */
+  regularEnabled: z.boolean().optional(),
+  optionsEnabled: z.boolean().optional(),
+  /** The options setup. Left out: kept as stored. Kept when options are switched off, for switching them on again. */
+  options: optionsSetupSchema.nullable().optional(),
 });
 export type InstrumentInput = z.infer<typeof instrumentSchema>;
+
+/**
+ * An instrument as the admin API takes it. The upcoming option expiries listed with each instrument are read-only: a
+ * client that sends back the row it was given has them ignored, not refused. Everything else is checked as strictly as
+ * {@link instrumentSchema}.
+ */
+export const instrumentBodySchema = z.preprocess((value) => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  const { optionExpiries: _readOnly, ...rest } = value as Record<string, unknown>;
+  return rest;
+}, instrumentSchema);
 
 /* ---------- Signals ---------- */
 
@@ -140,7 +209,11 @@ export const signalFieldsSchema = z.strictObject({
    * window applies. Null: no limit.
    */
   entryExpiresAt: instant.nullable().optional(),
-  /** Required for an options instrument (expiry, strike, CE or PE), refused for any other. */
+  /**
+   * REGULAR or OPTIONS, which the instrument must support. Older admin apps send none: a contract means options.
+   */
+  tradingMethod: z.enum(TRADING_METHODS).optional(),
+  /** Required for an options trade (expiry, strike, call or put), refused for a regular one. */
   option: optionContractSchema.nullable().default(null),
 });
 export type SignalFields = z.infer<typeof signalFieldsSchema>;
@@ -187,6 +260,7 @@ export const publishSignalSchema = signalFieldsSchema
 /** Drafts may be incomplete: only publication requires the full signal. */
 export const draftSchema = z.strictObject({
   instrumentId: z.uuid().nullable().optional(),
+  tradingMethod: z.enum(TRADING_METHODS).nullable().optional(),
   direction: z.enum(DIRECTIONS).nullable().optional(),
   entryType: z.enum(ENTRY_TYPES).nullable().optional(),
   entryLow: z.string().max(32).nullable().optional(),
@@ -493,19 +567,21 @@ export const feedQuery = z.object({
   /** Oldest-first catch-up: events newer than this sequence. */
   after: z.coerce.number().int().min(0).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
-  symbol: z.string().trim().max(24).optional(),
+  symbol: z.string().trim().max(SYMBOL_MAX).optional(),
 });
 export const markReadSchema = z.strictObject({ seq: z.number().int().min(0) });
 
 export const historyQuery = z.object({
   q: z.string().trim().max(60).optional(),
-  symbol: z.string().trim().max(24).optional(),
+  symbol: z.string().trim().max(SYMBOL_MAX).optional(),
   /** Several instruments, comma-separated. Combined with `symbol` if both are sent. */
   symbols: symbolList,
   direction: z.enum(DIRECTIONS).optional(),
   tradeType: z.enum(TRADE_TYPES).optional(),
   /** Regular or positional only. Left out: both. */
   category: z.enum(TRADE_CATEGORIES).optional(),
+  /** Regular or options trades only. Left out: both. */
+  method: z.enum(TRADING_METHODS).optional(),
   status: z.enum(TRADE_STATUSES).optional(),
   group: z.enum(STATUS_GROUPS).default('ALL'),
   /** HIDDEN: only what this subscriber hid or cleared. SHOWN: everything else. ALL: both, marked. */
@@ -614,15 +690,17 @@ export const approvalSchema = z.strictObject({
 export const performanceQuery = z.object({
   from: localDate.optional(),
   to: localDate.optional(),
-  symbol: z.string().trim().max(24).optional(),
+  symbol: z.string().trim().max(SYMBOL_MAX).optional(),
   /** Every trade of that type in the period. Trades without a type are counted only when no type is chosen. */
   tradeType: z.enum(TRADE_TYPES).optional(),
   /** Only buy signals, or only sell signals. A filter on what was published, never on how a trade turned out. */
   direction: z.enum(DIRECTIONS).optional(),
   /** Regular and positional trades have separate records, never combined. Trial trades are never counted. */
   category: z.enum(TRADE_CATEGORIES).default(DEFAULT_TRADE_CATEGORY),
-  /** Instruments of one type, such as index options. With `direction`, options buying or options selling. */
+  /** Instruments of one type, as recorded on each trade. */
   instrumentType: z.enum(INSTRUMENT_TYPES).optional(),
+  /** Regular or options trades only. With `direction`, options buying or options selling. */
+  method: z.enum(TRADING_METHODS).optional(),
 });
 
 export const auditQuery = z.object({

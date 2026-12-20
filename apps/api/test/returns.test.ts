@@ -312,7 +312,7 @@ describe('options', () => {
   let optionInstrument = '';
   const expiry = isoDaysAhead(9);
 
-  it('an administrator adds an options underlying with its lot size and charges', async () => {
+  it('an older admin app adds index options as before: an index with options only, its charges the options charges', async () => {
     const res = await admin().post('/admin/instruments', {
       symbol,
       displayName: 'Nifty 50 index options',
@@ -335,11 +335,17 @@ describe('options', () => {
     });
     expect(res.status).toBe(201);
     optionInstrument = res.body.id;
-    // Leverage never applies to options.
-    expect(
-      (await admin().req('PUT', `/admin/instruments/${optionInstrument}`, editable(res.body, { leverage: '170' })))
-        .status,
-    ).toBe(422);
+    expect(res.body).toMatchObject({
+      assetClass: 'INDEX',
+      regularEnabled: false,
+      optionsEnabled: true,
+      roiModel: null,
+      lotSize: null,
+      options: { labels: 'CE_PE', pricePrecision: 2, tickSize: '0.05', lotSize: '75', brokerageRoundTripPct: '0.1' },
+    });
+    // Leverage never applies to options: the options setup has no such setting.
+    const withLeverage = editable(res.body, { options: { ...res.body.options, leverage: '170' } });
+    expect((await admin().req('PUT', `/admin/instruments/${optionInstrument}`, withLeverage)).status).toBe(422);
   });
 
   const option = (over: Record<string, unknown> = {}) => ({ expiry, strike: '24500', right: 'CE', ...over });
@@ -349,7 +355,7 @@ describe('options', () => {
     await expect(publish(base)).rejects.toThrow(/expiry, the strike/);
     await expect(publish({ ...base, option: option({ expiry: '2020-01-02' }) })).rejects.toThrow(/expired/);
     await expect(publish({ ...base, option: option({ strike: '0' }) })).rejects.toThrow(/greater than zero/);
-    await expect(publish({ option: option() })).rejects.toThrow(/not an options instrument/);
+    await expect(publish({ option: option() })).rejects.toThrow(/not set up for options trading/);
   });
 
   it('publishes BUY CE in the options alert format, and names the contract everywhere', async () => {
@@ -373,9 +379,10 @@ describe('options', () => {
     const seen = await member.client.get(`/trades/${trade.id}`);
     expect(seen.status).toBe(200);
     expect(seen.body).toMatchObject({
-      assetClass: 'INDEX_OPTION',
+      assetClass: 'INDEX',
       exchange: 'NSE',
-      option: { expiry, strike: '24500', right: 'CE' },
+      tradingMethod: 'OPTIONS',
+      option: { expiry, strike: '24500', right: 'CE', labels: 'CE_PE' },
     });
     // Another strike at the same premium is a different contract, not a duplicate.
     await expect(

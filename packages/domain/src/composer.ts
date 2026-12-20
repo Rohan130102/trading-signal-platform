@@ -1,6 +1,12 @@
 import { canon, type Dec, type DecimalString, isDecimalLiteral, toDec } from './decimal.js';
 import type { AdminTradeDetail, FeedEvent } from './dto.js';
-import { type InstrumentSpec, type Issue, pointsToPriceDistance } from './instrument.js';
+import {
+  hasDefaultLevels,
+  type InstrumentSpec,
+  isOptionsSpec,
+  type Issue,
+  pointsToPriceDistance,
+} from './instrument.js';
 import { entryMoneyLabel, moneyLabel } from './lifecycle.js';
 import { type CalculationBasis, type ClosureResult, computeClosureResult } from './pnl.js';
 import {
@@ -25,7 +31,6 @@ import {
   optionSignalAlert,
   validateOptionContract,
 } from './options.js';
-import { isOptionType } from './returns.js';
 import { renderTemplateText, type TemplateKind } from './templates.js';
 import { type PublishMode, type TradeCategory, type TradeType, withAlertPrefix } from './trade-type.js';
 
@@ -48,7 +53,10 @@ export interface ComposerFields {
    * single price, which always carries its levels.
    */
   levelsLater?: boolean;
-  /** Options instruments only: the contract. Typed as text; checked here and again on the server. */
+  /**
+   * Options trades only: the contract. Call or put is chosen with the side (Buy Call, Sell Put...), the expiry and
+   * strike after it. Typed as text; checked here and again on the server.
+   */
   option?: { expiry: string; strike: string; right: OptionRight | null } | null;
 }
 
@@ -61,8 +69,71 @@ export interface ComposedSignal {
   risk: RiskSummary | null;
   /** True for an upcoming range trade: published with its entry zone only. */
   upcoming: boolean;
-  /** The contract to publish, for an options instrument whose contract is complete and valid. */
+  /** The contract to publish, for an options trade whose contract is complete and valid. */
   option: OptionContract | null;
+  /** True when the levels are the ones typed: chosen by hand, or a setup without default distances. */
+  manual: boolean;
+}
+
+/** Levels are typed by hand when chosen so, and always on a setup with no default distances. */
+export function levelsAreManual(form: Pick<ComposerFields, 'custom'>, spec: InstrumentSpec | undefined): boolean {
+  return form.custom || (spec !== undefined && !hasDefaultLevels(spec));
+}
+
+/**
+ * The first field still to fill in, in the order the composer shows them: the side, then for options the expiry and
+ * the strike, then the entry and the levels. Used to guide the cursor without ever skipping one.
+ */
+export function firstIncompleteField(
+  form: ComposerFields,
+  spec: InstrumentSpec | undefined,
+  composed: ComposedSignal,
+): string | null {
+  if (!spec) return 'instrument';
+  const options = isOptionsSpec(spec);
+  if (!form.direction || (options && !form.option?.right)) return 'direction';
+  const issues = composed.issues;
+  const blocked = (field: string) => issues.some((i) => i.field === field);
+  if (options) {
+    if (!form.option?.expiry.trim() || blocked('option.expiry')) return 'option.expiry';
+    if (!form.option?.strike.trim() || blocked('option.strike')) return 'option.strike';
+  }
+  if (!form.entryLow.trim() || blocked('entryLow')) return 'entryLow';
+  if (form.entryType === 'RANGE' && (!form.entryHigh.trim() || blocked('entryHigh'))) return 'entryHigh';
+  if (composed.upcoming) return null;
+  if (composed.manual) {
+    if (!form.stopLoss.trim() || blocked('stopLoss')) return 'stopLoss';
+    const firstTarget = form.targets.findIndex((t) => t.trim() === '');
+    const badTarget = issues.find((i) => i.field.startsWith('targets.'))?.field;
+    if (badTarget) return badTarget;
+    if (firstTarget === 0) return 'targets.0';
+  }
+  return issues[0]?.field ?? null;
+}
+
+/**
+ * What to say about the first field still to fill in, in one short sentence: the field's own problem when it has one
+ * ("Enter a plain number…"), otherwise what it needs. Shown when publishing is tried too early, on the web and phone.
+ */
+export function incompleteFieldMessage(
+  field: string | null,
+  spec: InstrumentSpec | undefined,
+  composed: ComposedSignal,
+): string {
+  const issue = field ? composed.issues.find((i) => i.field === field) : undefined;
+  if (issue) return issue.message;
+  const options = spec !== undefined && isOptionsSpec(spec);
+  const messages: Record<string, string> = {
+    instrument: 'Choose an instrument.',
+    direction: options ? 'Choose Buy Call, Buy Put, Sell Call or Sell Put.' : 'Choose BUY or SELL.',
+    'option.expiry': 'Choose the expiry date.',
+    'option.strike': 'Enter the strike.',
+    entryLow: options ? 'Enter the entry premium.' : 'Enter the entry price.',
+    entryHigh: 'Enter the upper price of the range.',
+    stopLoss: 'Enter the stop-loss.',
+    'targets.0': 'Enter Target 1.',
+  };
+  return messages[field ?? ''] ?? 'Check the highlighted field.';
 }
 
 /**
@@ -74,17 +145,23 @@ function composeOption(
   spec: InstrumentSpec | undefined,
   now: Date,
 ): { option: OptionContract | null; issues: Issue[] } {
-  if (!spec || !isOptionType(spec.assetClass)) return { option: null, issues: [] };
+  if (!spec || !isOptionsSpec(spec)) return { option: null, issues: [] };
   const typed = form.option ?? { expiry: '', strike: '', right: null };
   const issues: Issue[] = [];
+  if (!typed.right) {
+    issues.push({
+      field: 'option.right',
+      code: 'REQUIRED',
+      message: 'Choose Buy Call, Buy Put, Sell Call or Sell Put.',
+    });
+  }
   if (!typed.expiry.trim())
     issues.push({ field: 'option.expiry', code: 'REQUIRED', message: 'Choose the expiry date.' });
   if (!typed.strike.trim()) issues.push({ field: 'option.strike', code: 'REQUIRED', message: 'Enter the strike.' });
-  if (!typed.right) issues.push({ field: 'option.right', code: 'REQUIRED', message: 'Choose CE or PE.' });
   if (issues.length > 0 || !typed.right) return { option: null, issues };
   const contract = { expiry: typed.expiry.trim(), strike: typed.strike.trim(), right: typed.right };
   const checked = validateOptionContract(contract, {
-    pricePrecision: spec.pricePrecision,
+    pricePrecision: spec.strikePrecision ?? spec.pricePrecision,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     now,
   });
@@ -107,7 +184,11 @@ export function composeSignal(
   };
 }
 
-function composeLevels(form: ComposerFields, spec: InstrumentSpec | undefined): Omit<ComposedSignal, 'option'> {
+function composeLevels(
+  form: ComposerFields,
+  spec: InstrumentSpec | undefined,
+): Omit<ComposedSignal, 'option' | 'manual'> & { manual: boolean } {
+  const manual = levelsAreManual(form, spec);
   const low = form.entryLow.trim();
   const high = form.entryHigh.trim();
   let entry: EntryLevels | null = null;
@@ -124,7 +205,7 @@ function composeLevels(form: ComposerFields, spec: InstrumentSpec | undefined): 
   }
   const upcoming = form.entryType === 'RANGE' && form.levelsLater === true;
   if (!spec || !form.direction || !entry) {
-    return { entry, auto: null, targets: [], stopLoss: '', issues: entryIssues, risk: null, upcoming };
+    return { entry, auto: null, targets: [], stopLoss: '', issues: entryIssues, risk: null, upcoming, manual };
   }
   if (upcoming) {
     const issues = [
@@ -133,12 +214,19 @@ function composeLevels(form: ComposerFields, spec: InstrumentSpec | undefined): 
         (issue) => !(issue.field === 'targets' && issue.code === 'REQUIRED'),
       ),
     ];
-    return { entry, auto: null, targets: [], stopLoss: '', issues, risk: null, upcoming };
+    return { entry, auto: null, targets: [], stopLoss: '', issues, risk: null, upcoming, manual };
   }
 
-  const auto = calculateLevels({ spec, direction: form.direction, entry });
-  const targets = form.custom ? form.targets.map((t) => t.trim()).filter(Boolean) : auto.targets;
-  const stopLoss = form.custom ? form.stopLoss.trim() : auto.stopLoss;
+  const auto = hasDefaultLevels(spec) ? calculateLevels({ spec, direction: form.direction, entry }) : null;
+  const targets = manual || !auto ? form.targets.map((t) => t.trim()).filter(Boolean) : auto.targets;
+  const stopLoss = manual || !auto ? form.stopLoss.trim() : auto.stopLoss;
+  if (manual && (targets.length === 0 || stopLoss === '')) {
+    // Nothing typed yet is not an error to shout about: the fields say what is missing.
+    const missing: Issue[] = [];
+    if (stopLoss === '') missing.push({ field: 'stopLoss', code: 'REQUIRED', message: 'Enter the stop-loss.' });
+    if (targets.length === 0) missing.push({ field: 'targets.0', code: 'REQUIRED', message: 'Enter Target 1.' });
+    return { entry, auto, targets, stopLoss, issues: [...entryIssues, ...missing], risk: null, upcoming, manual };
+  }
   let issues: Issue[] = [...entryIssues];
   let risk: RiskSummary | null = null;
   const wellFormed = targets.every(isDecimalLiteral) && isDecimalLiteral(stopLoss);
@@ -163,6 +251,7 @@ function composeLevels(form: ComposerFields, spec: InstrumentSpec | undefined): 
     issues,
     risk,
     upcoming,
+    manual,
   };
 }
 
@@ -208,7 +297,7 @@ export function previewSignalEvent(input: {
   const option = composed.option;
   const context = {
     ref: 'T-NEW',
-    instrument: option ? optionInstrumentLabel(spec.symbol, option) : spec.symbol,
+    instrument: option ? optionInstrumentLabel(spec.symbol, option, undefined, spec.optionLabels) : spec.symbol,
     direction,
     // The same wording the server publishes: currency symbol and all.
     entry: entryMoneyLabel(spec, composed.entry),
@@ -228,6 +317,7 @@ export function previewSignalEvent(input: {
           direction,
           symbol: spec.symbol,
           option,
+          labels: spec.optionLabels,
           entry: context.entry,
           stop: context.stop,
           targets: composed.targets.map((t) => moneyLabel(spec, t)),
@@ -262,7 +352,7 @@ export function previewSignalEvent(input: {
       tradeType,
       ...(input.category === 'POSITIONAL' ? { tradeCategory: input.category } : {}),
       ...(input.publishMode === 'TRIAL' ? { trial: true as const } : {}),
-      ...(option ? { option } : {}),
+      ...(option ? { option: spec.optionLabels ? { ...option, labels: spec.optionLabels } : option } : {}),
       comment,
       after: {
         status: 'PUBLISHED',
@@ -469,7 +559,7 @@ export function withDefaultTargets(input: {
   sources: readonly TargetSource[];
 }): ManualTargets | null {
   const entry = input.entry.trim();
-  if (!input.spec || !input.direction || !isDecimalLiteral(entry)) return null;
+  if (!input.spec || !input.direction || !isDecimalLiteral(entry) || !hasDefaultLevels(input.spec)) return null;
   const levels = calculateLevels({ spec: input.spec, direction: input.direction, entry: singleEntry(canon(entry)) });
   const targets = [...input.targets];
   const offsets = [...input.offsets];

@@ -178,7 +178,9 @@ export function PerformanceExplorer({
   // Types appear once an administrator has set up instruments of that type and published on them; never before.
   const types = [...(base.data ?? data).instrumentTypes] as InstrumentType[];
   if (filters.instrumentType && !types.includes(filters.instrumentType)) types.push(filters.instrumentType);
-  const optionsView = isOptionType(filters.instrumentType);
+  const optionsView = isOptionType(filters.instrumentType) || filters.method === 'OPTIONS';
+  // Shown once the record has both regular and options trades.
+  const methods = (base.data ?? data).methods ?? [];
   if (filters.symbol && !symbols.includes(filters.symbol)) symbols.push(filters.symbol);
   const single = data.instruments.length === 1 ? data.instruments[0] : undefined;
   const notEntered = data.counts.cancelled;
@@ -280,6 +282,21 @@ export function PerformanceExplorer({
                     {INSTRUMENT_TYPE_LABELS[t] ?? t}
                   </option>
                 ))}
+              </Select>
+            )}
+          </Field>
+        )}
+        {(methods.length > 1 || filters.method) && (
+          <Field label="Method" className="lg:w-36">
+            {(c) => (
+              <Select
+                {...c}
+                value={filters.method}
+                onChange={(e) => set({ method: e.target.value as RecordFilters['method'] })}
+              >
+                <option value="">Regular and options</option>
+                <option value="REGULAR">Regular</option>
+                <option value="OPTIONS">Options</option>
               </Select>
             )}
           </Field>
