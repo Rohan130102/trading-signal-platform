@@ -1,4 +1,14 @@
 import { canon, decimalPlaces, Dec, type DecimalString, groupThousands, toDec } from './decimal.js';
+import type { OptionLabels } from './options.js';
+
+/**
+ * How a trade on an instrument is made. An instrument is one underlying (BTC/USD, NIFTY); each method it supports is
+ * switched on separately, with its own price settings and financial terms, so the same underlying can carry regular
+ * trades and options trades without a second instrument. More methods can be added here later.
+ */
+export const TRADING_METHODS = ['REGULAR', 'OPTIONS'] as const;
+export type TradingMethod = (typeof TRADING_METHODS)[number];
+export const TRADING_METHOD_LABELS: Record<TradingMethod, string> = { REGULAR: 'Regular', OPTIONS: 'Options' };
 
 /**
  * Everything arithmetic needs to know about an instrument. Copied onto a trade when it is
@@ -13,8 +23,12 @@ export interface InstrumentSpec {
   tickSize: DecimalString;
   /** Price distance represented by one "point" on this instrument. */
   pointSize: DecimalString;
-  defaultTargetPoints: DecimalString;
-  defaultStopPoints: DecimalString;
+  /**
+   * Default distances for automatic levels. Null on an options setup that has none: its levels are typed by hand.
+   * Regular setups always have them.
+   */
+  defaultTargetPoints: DecimalString | null;
+  defaultStopPoints: DecimalString | null;
   /** Optional default offsets for targets 2 and 3, measured like target 1. */
   defaultTarget2Points: DecimalString | null;
   defaultTarget3Points: DecimalString | null;
@@ -23,6 +37,30 @@ export interface InstrumentSpec {
   unitLabel: string;
   /** Where it trades. Absent on trades published before it was recorded. */
   exchange?: string | null;
+  /**
+   * REGULAR or OPTIONS: which of the instrument's setups this is. Absent on trades published before trading methods
+   * existed; those were options when their instrument type was index or stock options (see isOptionsSpec).
+   */
+  tradingMethod?: TradingMethod;
+  /** Options only: how calls and puts are named. Absent: CE and PE, the only format before. */
+  optionLabels?: OptionLabels;
+  /** Options only: decimals allowed in a strike, which is a price of the underlying. Absent: pricePrecision. */
+  strikePrecision?: number;
+}
+
+/** Instrument types used before trading methods, when options were a type of their own. Kept to read old records. */
+export const LEGACY_OPTION_TYPES = ['INDEX_OPTION', 'STOCK_OPTION'] as const;
+
+/** True when prices on this setup are option premiums and each trade carries a contract. */
+export function isOptionsSpec(spec: Pick<InstrumentSpec, 'tradingMethod' | 'assetClass'> | null | undefined): boolean {
+  if (!spec) return false;
+  if (spec.tradingMethod) return spec.tradingMethod === 'OPTIONS';
+  return (LEGACY_OPTION_TYPES as readonly string[]).includes(spec.assetClass);
+}
+
+/** True when automatic levels can be calculated: a default stop-loss and at least a first target distance. */
+export function hasDefaultLevels(spec: Pick<InstrumentSpec, 'defaultTargetPoints' | 'defaultStopPoints'>): boolean {
+  return spec.defaultTargetPoints !== null && spec.defaultStopPoints !== null;
 }
 
 export interface Issue {
@@ -105,6 +143,16 @@ export function validateInstrumentSpec(spec: InstrumentSpec): Issue[] {
   if (!Number.isInteger(spec.pricePrecision) || spec.pricePrecision < 0 || spec.pricePrecision > 8) {
     issues.push({ field: 'pricePrecision', code: 'INVALID', message: 'Price precision must be 0 to 8 decimals.' });
   }
+  if ((spec.defaultTargetPoints === null) !== (spec.defaultStopPoints === null)) {
+    issues.push({
+      field: spec.defaultTargetPoints === null ? 'defaultTargetPoints' : 'defaultStopPoints',
+      code: 'REQUIRED',
+      message: 'Enter both a default stop-loss and a Target 1 distance, or neither.',
+    });
+  }
+  if (spec.defaultTargetPoints === null && (spec.defaultTarget2Points !== null || spec.defaultTarget3Points !== null)) {
+    issues.push({ field: 'defaultTarget2Points', code: 'ORDER', message: 'Target 2 and 3 need a Target 1 distance.' });
+  }
   if (issues.length > 0) return issues;
 
   if (decimalPlaces(spec.tickSize) > spec.pricePrecision) {
@@ -121,6 +169,7 @@ export function validateInstrumentSpec(spec: InstrumentSpec): Issue[] {
       issues.push({ field, code: 'OFF_TICK', message: `${label} does not resolve to a whole number of ticks.` });
     }
   }
+  if (spec.defaultTargetPoints === null) return issues;
   const t1 = toDec(spec.defaultTargetPoints);
   if (spec.defaultTarget2Points && toDec(spec.defaultTarget2Points).lessThanOrEqualTo(t1)) {
     issues.push({ field: 'defaultTarget2Points', code: 'ORDER', message: 'Target 2 offset must exceed target 1.' });

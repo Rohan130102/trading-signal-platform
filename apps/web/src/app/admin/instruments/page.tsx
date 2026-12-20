@@ -2,23 +2,29 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
+  ASSET_CLASS_LABELS,
+  ASSET_CLASSES,
   BROKERAGE_MODEL_LABELS,
   BROKERAGE_MODELS,
   type BrokerageModel,
   combinedBrokeragePct,
-  defaultRoiModel,
   EMPTY_FINANCIAL_CONFIG,
   type FinancialConfig,
+  financialConfigForMethod,
   formatPoints,
+  fromLegacyType,
   INSTRUMENT_TYPE_LABELS,
-  INSTRUMENT_TYPES,
   type InstrumentRow,
   instrumentSchema,
   isDecimalLiteral,
-  isOptionType,
   leveragedBrokerageImpactPct,
+  newOptionsSetup,
+  OPTION_LABEL_STYLE_LABELS,
+  OPTION_LABEL_STYLES,
+  type OptionLabels,
   ROI_MODEL_LABELS,
   type RoiModel,
+  symbolSearchKey,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
@@ -39,6 +45,7 @@ import {
   Input,
   Loading,
   PageHeader,
+  Segmented,
   Select,
   Switch,
 } from '@/components/ui';
@@ -65,6 +72,9 @@ const BLANK: Values = {
   sortOrder: 100,
   exchange: null,
   ...EMPTY_FINANCIAL_CONFIG,
+  regularEnabled: true,
+  optionsEnabled: false,
+  options: null,
 };
 
 /** Everything an instrument is saved with, from its current row: the editor's starting point and the on/off switch. */
@@ -72,7 +82,7 @@ function valuesOf(row: Row): Values {
   return {
     symbol: row.symbol,
     displayName: row.displayName,
-    assetClass: row.assetClass as Values['assetClass'],
+    assetClass: fromLegacyType(row.assetClass).assetClass as Values['assetClass'],
     quoteCurrency: row.quoteCurrency,
     pricePrecision: row.pricePrecision,
     tickSize: row.tickSize,
@@ -95,6 +105,9 @@ function valuesOf(row: Row): Values {
     brokerageFixed: row.brokerageFixed,
     lotSize: row.lotSize,
     referenceMargin: row.referenceMargin,
+    regularEnabled: row.regularEnabled,
+    optionsEnabled: row.optionsEnabled,
+    options: row.options,
   };
 }
 
@@ -110,6 +123,20 @@ function brokerageFigures(config: FinancialConfig): { brokerage: string | null; 
   } catch {
     return { brokerage: null, impact: null };
   }
+}
+
+/** "Premium · 0.1%" for the options charges, or what is missing: never a guessed figure. */
+function optionsSummary(row: Row): string {
+  if (!row.options) return 'Not set up';
+  const config = financialConfigForMethod(row, 'OPTIONS');
+  const { brokerage } = brokerageFigures(config);
+  const charge =
+    brokerage !== null
+      ? `${brokerage}%`
+      : config.brokerageFixed !== null
+        ? `${config.brokerageFixed} ${row.quoteCurrency} fixed`
+        : 'charges not set';
+  return `Premium · ${charge}`;
 }
 
 /** "170× · 0.07%", "Premium · 0.1%", or "Not set". */
@@ -194,6 +221,250 @@ function ImpactPreview({
   );
 }
 
+/** One point, its default distances and the brokerage of options: the options part of the editor. */
+function OptionsSettings({
+  form,
+  currency,
+  underlyingExchange,
+}: {
+  form: ReturnType<typeof useForm<Values>>;
+  currency: string;
+  underlyingExchange: string;
+}) {
+  const errors = form.formState.errors.options;
+  const labels = (form.watch('options.labels') ?? 'CALL_PUT') as OptionLabels;
+  const brokerageModel = form.watch('options.brokerageModel') ?? null;
+  const [split, setSplit] = useState(
+    form.getValues('options.brokerageEntryPct') != null || form.getValues('options.brokerageExitPct') != null,
+  );
+  const decimal = (name: `options.${string}`) => form.register(name as 'options.lotSize', { setValueAs: nullable });
+  return (
+    <div className="flex flex-col gap-4 rounded-lg border border-line p-3" data-testid="options-settings">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Venue" error={errors?.exchange?.message} hint="Where the contracts trade. Part of each contract.">
+          {(c) => (
+            <Input
+              {...c}
+              autoComplete="off"
+              placeholder={underlyingExchange || 'e.g. Deribit, NSE'}
+              {...form.register('options.exchange', { setValueAs: nullable })}
+            />
+          )}
+        </Field>
+        <div>
+          <span className="mb-1.5 block text-[13px] font-medium text-muted">Calls and puts are written</span>
+          <Segmented<OptionLabels>
+            label="Calls and puts are written"
+            value={labels}
+            onChange={(v) => form.setValue('options.labels', v, { shouldDirty: true })}
+            options={OPTION_LABEL_STYLES.map((v) => ({ value: v, label: OPTION_LABEL_STYLE_LABELS[v] }))}
+          />
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <Field label="Premium decimals" error={errors?.pricePrecision?.message}>
+          {(c) => (
+            <Input
+              {...c}
+              className="num"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={8}
+              {...form.register('options.pricePrecision', { valueAsNumber: true })}
+            />
+          )}
+        </Field>
+        <Field label="Premium tick size" error={errors?.tickSize?.message}>
+          {(c) => (
+            <Input
+              {...c}
+              className="num"
+              inputMode="decimal"
+              autoComplete="off"
+              {...form.register('options.tickSize')}
+            />
+          )}
+        </Field>
+        <Field label="Value of 1 point" error={errors?.pointSize?.message} hint={`Of the premium, in ${currency}.`}>
+          {(c) => (
+            <Input
+              {...c}
+              className="num"
+              inputMode="decimal"
+              autoComplete="off"
+              {...form.register('options.pointSize')}
+            />
+          )}
+        </Field>
+      </div>
+      <div>
+        <p className="mb-1.5 text-[13px] font-medium text-muted">Default levels on the premium</p>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {(
+            [
+              ['options.defaultStopPoints', 'Stop-loss'],
+              ['options.defaultTargetPoints', 'Target 1'],
+              ['options.defaultTarget2Points', 'Target 2'],
+              ['options.defaultTarget3Points', 'Target 3'],
+            ] as const
+          ).map(([name, label]) => (
+            <Field key={name} label={label} error={errors?.[name.slice(8) as 'defaultStopPoints']?.message}>
+              {(c) => (
+                <WithUnit unit="pts">
+                  <Input
+                    {...c}
+                    className="num pr-11"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    {...form.register(name, { setValueAs: nullable })}
+                  />
+                </WithUnit>
+              )}
+            </Field>
+          ))}
+        </div>
+        <p className="mt-1.5 text-xs text-subtle">Optional. Left empty, levels are typed on each options signal.</p>
+      </div>
+      <div className="flex flex-col gap-3 border-t border-line pt-3">
+        <p className="text-xs leading-relaxed text-subtle">
+          Options returns: buying is measured on the premium paid, selling on the margin per lot. Only these charges
+          apply; the regular leverage and brokerage never do. Anything missing shows the return as not configured, never
+          zero.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Lot size" error={errors?.lotSize?.message} hint="Units of the underlying per contract.">
+            {(c) => (
+              <Input {...c} className="num" inputMode="decimal" autoComplete="off" {...decimal('options.lotSize')} />
+            )}
+          </Field>
+          <Field label="Options brokerage charged as" error={errors?.brokerageModel?.message}>
+            {(c) => (
+              <Select
+                {...c}
+                {...form.register('options.brokerageModel', {
+                  setValueAs: (v: string) => (v ? (v as BrokerageModel) : null),
+                })}
+              >
+                <option value="">Not set</option>
+                {BROKERAGE_MODELS.map((m) => (
+                  <option key={m} value={m}>
+                    {BROKERAGE_MODEL_LABELS[m]}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field
+            label={`Margin per sold lot (${currency})`}
+            error={errors?.referenceMargin?.message}
+            hint="For selling. Without it, sold options show no return."
+          >
+            {(c) => (
+              <Input
+                {...c}
+                className="num"
+                inputMode="decimal"
+                autoComplete="off"
+                {...decimal('options.referenceMargin')}
+              />
+            )}
+          </Field>
+        </div>
+        {brokerageModel === 'PERCENT' && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            {!split ? (
+              <Field
+                label="Options brokerage, entry and exit (%)"
+                error={errors?.brokerageRoundTripPct?.message}
+                hint="Of the premium. 0.1 means 0.1%."
+              >
+                {(c) => (
+                  <WithUnit unit="%">
+                    <Input
+                      {...c}
+                      className="num pr-9"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      {...decimal('options.brokerageRoundTripPct')}
+                    />
+                  </WithUnit>
+                )}
+              </Field>
+            ) : (
+              <>
+                <Field label="Entry brokerage (%)" error={errors?.brokerageEntryPct?.message}>
+                  {(c) => (
+                    <WithUnit unit="%">
+                      <Input
+                        {...c}
+                        className="num pr-9"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        {...decimal('options.brokerageEntryPct')}
+                      />
+                    </WithUnit>
+                  )}
+                </Field>
+                <Field label="Exit brokerage (%)" error={errors?.brokerageExitPct?.message}>
+                  {(c) => (
+                    <WithUnit unit="%">
+                      <Input
+                        {...c}
+                        className="num pr-9"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        {...decimal('options.brokerageExitPct')}
+                      />
+                    </WithUnit>
+                  )}
+                </Field>
+              </>
+            )}
+            <div className="flex items-end">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="max-md:min-h-11"
+                onClick={() => {
+                  if (split) {
+                    form.setValue('options.brokerageEntryPct', null);
+                    form.setValue('options.brokerageExitPct', null);
+                  } else {
+                    form.setValue('options.brokerageRoundTripPct', null);
+                  }
+                  setSplit(!split);
+                }}
+              >
+                {split ? 'Use one combined rate' : 'Separate entry and exit rates'}
+              </Button>
+            </div>
+          </div>
+        )}
+        {(brokerageModel === 'FIXED_PER_ORDER' || brokerageModel === 'FIXED_PER_LOT') && (
+          <Field
+            label={`Fixed options brokerage (${currency})`}
+            error={errors?.brokerageFixed?.message}
+            hint={
+              brokerageModel === 'FIXED_PER_LOT' ? 'Per lot, on entry and on exit.' : 'Per order, on entry and on exit.'
+            }
+          >
+            {(c) => (
+              <Input
+                {...c}
+                className="num"
+                inputMode="decimal"
+                autoComplete="off"
+                {...decimal('options.brokerageFixed')}
+              />
+            )}
+          </Field>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
   const client = useQueryClient();
   const formId = useId();
@@ -202,10 +473,10 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
     defaultValues: row ? valuesOf(row) : BLANK,
   });
   const [showReturns, setShowReturns] = useState(Boolean(row?.roiModel));
-  const assetClass = form.watch('assetClass');
-  const option = isOptionType(assetClass);
   const roiModel = form.watch('roiModel') ?? null;
   const brokerageModel = form.watch('brokerageModel') ?? null;
+  const regularEnabled = form.watch('regularEnabled') ?? true;
+  const optionsEnabled = form.watch('optionsEnabled') ?? false;
   const [split, setSplit] = useState(row?.brokerageEntryPct != null || row?.brokerageExitPct != null);
   const [leverage, roundTrip, entryPct, exitPct] = form.watch([
     'leverage',
@@ -244,6 +515,22 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
   });
   const errors = form.formState.errors;
   const active = form.watch('active') ?? true;
+  /** Options switched on the first time: the premium starts like the underlying's prices, nothing else filled in. */
+  const setOptions = (on: boolean) => {
+    form.setValue('optionsEnabled', on, { shouldDirty: true });
+    if (on && !form.getValues('options')) {
+      form.setValue(
+        'options',
+        newOptionsSetup({
+          pricePrecision: Number(form.getValues('pricePrecision')) || 0,
+          tickSize: String(form.getValues('tickSize') || '0.01'),
+          quoteCurrency: String(form.getValues('quoteCurrency') || ''),
+        }),
+        { shouldDirty: true },
+      );
+    }
+  };
+  const noMethod = active && !regularEnabled && !optionsEnabled;
   return (
     <Dialog
       open
@@ -255,7 +542,15 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
       footer={
         <div className="flex w-full flex-col gap-2">
           <FormError error={save.error} />
-          <Button type="submit" form={formId} variant="primary" size="lg" className="w-full" loading={save.isPending}>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            size="lg"
+            className="w-full"
+            loading={save.isPending}
+            disabled={noMethod}
+          >
             Save
           </Button>
         </div>
@@ -269,7 +564,12 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
       >
         <Section title="Instrument">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Symbol" required error={errors.symbol?.message}>
+            <Field
+              label="Symbol"
+              required
+              error={errors.symbol?.message}
+              hint="As the market writes it: NIFTY 50, BTC/USD, S&P 500, BRK.B."
+            >
               {(c) => (
                 <Input
                   {...c}
@@ -277,35 +577,30 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
                   autoFocus={!row}
                   autoCapitalize="characters"
                   autoComplete="off"
-                  placeholder="XAU/USD"
+                  spellCheck={false}
+                  maxLength={32}
+                  placeholder="BTC/USD"
                   {...form.register('symbol')}
                 />
               )}
             </Field>
             <Field label="Display name" required error={errors.displayName?.message}>
-              {(c) => <Input {...c} autoComplete="off" placeholder="Gold" {...form.register('displayName')} />}
-            </Field>
-            <Field
-              label="Type"
-              error={errors.assetClass?.message}
-              hint={option ? 'Options: prices are premiums, and each signal names its contract.' : undefined}
-            >
               {(c) => (
-                <Select
+                <Input
                   {...c}
-                  {...form.register('assetClass', {
-                    onChange: (e: { target: { value: string } }) => {
-                      // A model that does not fit the new type is cleared rather than kept by mistake.
-                      const fits = defaultRoiModel(e.target.value);
-                      const current = form.getValues('roiModel');
-                      if (current && current !== fits) form.setValue('roiModel', fits);
-                      if (isOptionType(e.target.value)) form.setValue('leverage', null);
-                    },
-                  })}
-                >
-                  {INSTRUMENT_TYPES.map((v) => (
+                  autoComplete="off"
+                  maxLength={80}
+                  placeholder="Bitcoin / US Dollar"
+                  {...form.register('displayName')}
+                />
+              )}
+            </Field>
+            <Field label="Asset type" error={errors.assetClass?.message}>
+              {(c) => (
+                <Select {...c} {...form.register('assetClass')}>
+                  {ASSET_CLASSES.map((v) => (
                     <option key={v} value={v}>
-                      {INSTRUMENT_TYPE_LABELS[v]}
+                      {ASSET_CLASS_LABELS[v]}
                     </option>
                   ))}
                 </Select>
@@ -317,27 +612,44 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
                   <Input {...c} autoCapitalize="characters" autoComplete="off" {...form.register('quoteCurrency')} />
                 )}
               </Field>
-              <Field
-                label="Exchange"
-                error={errors.exchange?.message}
-                hint={option ? 'Part of each contract, such as NSE.' : 'Optional.'}
-              >
-                {(c) => (
-                  <Input
-                    {...c}
-                    autoCapitalize="characters"
-                    autoComplete="off"
-                    {...form.register('exchange', { setValueAs: nullable })}
-                  />
-                )}
+              <Field label="Venue" error={errors.exchange?.message} hint="Optional.">
+                {(c) => <Input {...c} autoComplete="off" {...form.register('exchange', { setValueAs: nullable })} />}
               </Field>
             </div>
           </div>
         </Section>
 
         <Section
+          title="Trading capabilities"
+          description="How this instrument can be traded. Switching one off only stops new signals of that kind: published trades keep everything."
+        >
+          <div
+            className="grid gap-x-4 rounded-lg border border-line px-3 sm:grid-cols-2"
+            data-testid="trading-capabilities"
+          >
+            <Switch
+              label="Regular"
+              description="Prices of the instrument itself."
+              checked={regularEnabled}
+              onChange={(v) => form.setValue('regularEnabled', v, { shouldDirty: true })}
+            />
+            <Switch
+              label="Options"
+              description="Calls and puts, priced as premiums."
+              checked={optionsEnabled}
+              onChange={setOptions}
+            />
+          </div>
+          {noMethod && (
+            <p role="alert" className="text-[13px] text-stop">
+              Switch on regular or options trading, or make the instrument unavailable below.
+            </p>
+          )}
+        </Section>
+
+        <Section
           title="Prices and points"
-          description="A point is not the same size everywhere. Set what one point is worth here."
+          description="The instrument's own prices: regular entries and levels, and option strikes. A point is not the same size everywhere."
         >
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <Field label="Price decimals" error={errors.pricePrecision?.message}>
@@ -384,263 +696,205 @@ function Editor({ row, onClose }: { row: Row | null; onClose: () => void }) {
           </div>
         </Section>
 
-        <Section
-          title="Default levels"
-          description="Distances from the entry, in points, that the composer starts from. Target 1 and the stop-loss are needed; targets 2 and 3 are optional."
-        >
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Field label="Stop-loss" error={errors.defaultStopPoints?.message}>
-              {(c) => (
-                <WithUnit unit="pts">
-                  <Input
-                    {...c}
-                    className="num pr-11"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    {...form.register('defaultStopPoints')}
-                  />
-                </WithUnit>
-              )}
-            </Field>
-            <Field label="Target 1" error={errors.defaultTargetPoints?.message}>
-              {(c) => (
-                <WithUnit unit="pts">
-                  <Input
-                    {...c}
-                    className="num pr-11"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    {...form.register('defaultTargetPoints')}
-                  />
-                </WithUnit>
-              )}
-            </Field>
-            <Field label="Target 2" error={errors.defaultTarget2Points?.message}>
-              {(c) => (
-                <WithUnit unit="pts">
-                  <Input
-                    {...c}
-                    className="num pr-11"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    {...form.register('defaultTarget2Points', { setValueAs: nullable })}
-                  />
-                </WithUnit>
-              )}
-            </Field>
-            <Field label="Target 3" error={errors.defaultTarget3Points?.message}>
-              {(c) => (
-                <WithUnit unit="pts">
-                  <Input
-                    {...c}
-                    className="num pr-11"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    {...form.register('defaultTarget3Points', { setValueAs: nullable })}
-                  />
-                </WithUnit>
-              )}
-            </Field>
-          </div>
-        </Section>
-
-        <Section
-          title="Returns: leverage and brokerage"
-          description="New signals keep a copy of these settings, so changing them never alters a published trade."
-        >
-          <div data-testid="returns-settings" className="flex flex-col gap-3">
-            {!showReturns ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-line-strong p-3">
-                <p className="min-w-0 flex-1 text-sm text-muted">
-                  {row ? returnsSummary(row) : 'Not set.'} Without these, trades show points only, never a guessed
-                  return.
-                </p>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setShowReturns(true);
-                    if (!form.getValues('roiModel')) form.setValue('roiModel', defaultRoiModel(assetClass));
-                  }}
-                >
-                  Set up returns
-                </Button>
-              </div>
-            ) : (
-              <>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <Field label="Return model" error={errors.roiModel?.message}>
-                    {(c) => (
-                      <Select
+        {regularEnabled && (
+          <Section
+            title="Regular: default levels"
+            description="Distances from the entry, in points, that the composer starts from. Target 1 and the stop-loss are needed; targets 2 and 3 are optional."
+          >
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {(
+                [
+                  ['defaultStopPoints', 'Stop-loss'],
+                  ['defaultTargetPoints', 'Target 1'],
+                  ['defaultTarget2Points', 'Target 2'],
+                  ['defaultTarget3Points', 'Target 3'],
+                ] as const
+              ).map(([name, label]) => (
+                <Field key={name} label={label} error={errors[name]?.message}>
+                  {(c) => (
+                    <WithUnit unit="pts">
+                      <Input
                         {...c}
-                        {...form.register('roiModel', { setValueAs: (v: string) => (v ? (v as RoiModel) : null) })}
-                      >
-                        <option value="">Not set</option>
-                        {(option ? (['OPTION_PREMIUM'] as const) : (['LEVERAGED_PRICE_MOVE'] as const)).map((m) => (
-                          <option key={m} value={m}>
-                            {ROI_MODEL_LABELS[m]}
-                          </option>
-                        ))}
-                      </Select>
-                    )}
-                  </Field>
-                  {roiModel === 'LEVERAGED_PRICE_MOVE' && (
-                    <Field label="Reference leverage (×)" error={errors.leverage?.message} hint="170 for 170×.">
-                      {(c) => (
-                        <WithUnit unit="×">
-                          <Input
-                            {...c}
-                            className="num pr-9"
-                            inputMode="decimal"
-                            autoComplete="off"
-                            placeholder="170"
-                            {...decimal('leverage')}
-                          />
-                        </WithUnit>
-                      )}
-                    </Field>
+                        className="num pr-11"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        {...form.register(name, { setValueAs: nullable })}
+                      />
+                    </WithUnit>
                   )}
-                  {roiModel === 'OPTION_PREMIUM' && (
-                    <Field label="Lot size" error={errors.lotSize?.message} hint="Units per lot, such as 75.">
-                      {(c) => (
-                        <Input {...c} className="num" inputMode="decimal" autoComplete="off" {...decimal('lotSize')} />
-                      )}
-                    </Field>
-                  )}
-                  {roiModel && (
-                    <Field label="Brokerage charged as" error={errors.brokerageModel?.message}>
+                </Field>
+              ))}
+            </div>
+          </Section>
+        )}
+
+        {regularEnabled && (
+          <Section
+            title="Regular: leverage and brokerage"
+            description="New signals keep a copy of these settings, so changing them never alters a published trade."
+          >
+            <div data-testid="returns-settings" className="flex flex-col gap-3">
+              {!showReturns ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-line-strong p-3">
+                  <p className="min-w-0 flex-1 text-sm text-muted">
+                    {row ? returnsSummary(row) : 'Not set.'} Without these, trades show points only, never a guessed
+                    return.
+                  </p>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setShowReturns(true);
+                      if (!form.getValues('roiModel')) form.setValue('roiModel', 'LEVERAGED_PRICE_MOVE');
+                    }}
+                  >
+                    Set up returns
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <Field label="Return model" error={errors.roiModel?.message}>
                       {(c) => (
                         <Select
                           {...c}
-                          {...form.register('brokerageModel', {
-                            setValueAs: (v: string) => (v ? (v as BrokerageModel) : null),
-                          })}
+                          {...form.register('roiModel', { setValueAs: (v: string) => (v ? (v as RoiModel) : null) })}
                         >
                           <option value="">Not set</option>
-                          {BROKERAGE_MODELS.filter((m) => roiModel === 'OPTION_PREMIUM' || m === 'PERCENT').map((m) => (
-                            <option key={m} value={m}>
-                              {BROKERAGE_MODEL_LABELS[m]}
-                            </option>
-                          ))}
+                          <option value="LEVERAGED_PRICE_MOVE">{ROI_MODEL_LABELS.LEVERAGED_PRICE_MOVE}</option>
                         </Select>
                       )}
                     </Field>
-                  )}
-                </div>
-                {roiModel && brokerageModel === 'PERCENT' && (
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    {!split ? (
-                      <Field
-                        label="Brokerage, entry and exit together (%)"
-                        error={errors.brokerageRoundTripPct?.message}
-                        hint="Charged once per trade. 0.07 means 0.07%."
-                      >
+                    {roiModel === 'LEVERAGED_PRICE_MOVE' && (
+                      <Field label="Reference leverage (×)" error={errors.leverage?.message} hint="170 for 170×.">
                         {(c) => (
-                          <WithUnit unit="%">
+                          <WithUnit unit="×">
                             <Input
                               {...c}
                               className="num pr-9"
                               inputMode="decimal"
                               autoComplete="off"
-                              placeholder="0.07"
-                              {...decimal('brokerageRoundTripPct')}
+                              placeholder="170"
+                              {...decimal('leverage')}
                             />
                           </WithUnit>
                         )}
                       </Field>
-                    ) : (
-                      <>
-                        <Field label="Entry brokerage (%)" error={errors.brokerageEntryPct?.message}>
-                          {(c) => (
-                            <WithUnit unit="%">
-                              <Input
-                                {...c}
-                                className="num pr-9"
-                                inputMode="decimal"
-                                autoComplete="off"
-                                {...decimal('brokerageEntryPct')}
-                              />
-                            </WithUnit>
-                          )}
-                        </Field>
-                        <Field label="Exit brokerage (%)" error={errors.brokerageExitPct?.message}>
-                          {(c) => (
-                            <WithUnit unit="%">
-                              <Input
-                                {...c}
-                                className="num pr-9"
-                                inputMode="decimal"
-                                autoComplete="off"
-                                {...decimal('brokerageExitPct')}
-                              />
-                            </WithUnit>
-                          )}
-                        </Field>
-                      </>
                     )}
-                    <div className="flex items-end">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="max-md:min-h-11"
-                        onClick={() => {
-                          if (split) {
-                            form.setValue('brokerageEntryPct', null);
-                            form.setValue('brokerageExitPct', null);
-                          } else {
-                            form.setValue('brokerageRoundTripPct', null);
-                          }
-                          setSplit(!split);
-                        }}
-                      >
-                        {split ? 'Use one combined rate' : 'Separate entry and exit rates'}
-                      </Button>
-                    </div>
+                    {roiModel && (
+                      <Field label="Brokerage charged as" error={errors.brokerageModel?.message}>
+                        {(c) => (
+                          <Select
+                            {...c}
+                            {...form.register('brokerageModel', {
+                              setValueAs: (v: string) => (v ? (v as BrokerageModel) : null),
+                            })}
+                          >
+                            <option value="">Not set</option>
+                            {BROKERAGE_MODELS.filter((m) => m === 'PERCENT').map((m) => (
+                              <option key={m} value={m}>
+                                {BROKERAGE_MODEL_LABELS[m]}
+                              </option>
+                            ))}
+                          </Select>
+                        )}
+                      </Field>
+                    )}
                   </div>
-                )}
-                {roiModel && (brokerageModel === 'FIXED_PER_ORDER' || brokerageModel === 'FIXED_PER_LOT') && (
-                  <Field
-                    label={`Fixed brokerage per order (${currency})`}
-                    error={errors.brokerageFixed?.message}
-                    hint="Charged on entry and again on exit, for one lot."
-                  >
-                    {(c) => (
-                      <Input
-                        {...c}
-                        className="num"
-                        inputMode="decimal"
-                        autoComplete="off"
-                        {...decimal('brokerageFixed')}
-                      />
-                    )}
-                  </Field>
-                )}
-                {roiModel === 'OPTION_PREMIUM' && (
-                  <Field
-                    label={`Margin per lot, for option selling (${currency})`}
-                    error={errors.referenceMargin?.message}
-                    hint="Without it, sold options show points and premium change, but no return on margin."
-                  >
-                    {(c) => (
-                      <Input
-                        {...c}
-                        className="num"
-                        inputMode="decimal"
-                        autoComplete="off"
-                        {...decimal('referenceMargin')}
-                      />
-                    )}
-                  </Field>
-                )}
-                {roiModel === 'LEVERAGED_PRICE_MOVE' && (
-                  <ImpactPreview leverage={typed(leverage)} brokerage={figures.brokerage} impact={figures.impact} />
-                )}
-                {row && row.financialConfigVersion > 0 && (
-                  <p className="text-xs text-subtle">Settings version {row.financialConfigVersion}.</p>
-                )}
-              </>
-            )}
-          </div>
-        </Section>
+                  {roiModel && brokerageModel === 'PERCENT' && (
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      {!split ? (
+                        <Field
+                          label="Brokerage, entry and exit together (%)"
+                          error={errors.brokerageRoundTripPct?.message}
+                          hint="Charged once per trade. 0.07 means 0.07%."
+                        >
+                          {(c) => (
+                            <WithUnit unit="%">
+                              <Input
+                                {...c}
+                                className="num pr-9"
+                                inputMode="decimal"
+                                autoComplete="off"
+                                placeholder="0.07"
+                                {...decimal('brokerageRoundTripPct')}
+                              />
+                            </WithUnit>
+                          )}
+                        </Field>
+                      ) : (
+                        <>
+                          <Field label="Entry brokerage (%)" error={errors.brokerageEntryPct?.message}>
+                            {(c) => (
+                              <WithUnit unit="%">
+                                <Input
+                                  {...c}
+                                  className="num pr-9"
+                                  inputMode="decimal"
+                                  autoComplete="off"
+                                  {...decimal('brokerageEntryPct')}
+                                />
+                              </WithUnit>
+                            )}
+                          </Field>
+                          <Field label="Exit brokerage (%)" error={errors.brokerageExitPct?.message}>
+                            {(c) => (
+                              <WithUnit unit="%">
+                                <Input
+                                  {...c}
+                                  className="num pr-9"
+                                  inputMode="decimal"
+                                  autoComplete="off"
+                                  {...decimal('brokerageExitPct')}
+                                />
+                              </WithUnit>
+                            )}
+                          </Field>
+                        </>
+                      )}
+                      <div className="flex items-end">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="max-md:min-h-11"
+                          onClick={() => {
+                            if (split) {
+                              form.setValue('brokerageEntryPct', null);
+                              form.setValue('brokerageExitPct', null);
+                            } else {
+                              form.setValue('brokerageRoundTripPct', null);
+                            }
+                            setSplit(!split);
+                          }}
+                        >
+                          {split ? 'Use one combined rate' : 'Separate entry and exit rates'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  {roiModel === 'LEVERAGED_PRICE_MOVE' && (
+                    <ImpactPreview leverage={typed(leverage)} brokerage={figures.brokerage} impact={figures.impact} />
+                  )}
+                </>
+              )}
+            </div>
+          </Section>
+        )}
+
+        {optionsEnabled && (
+          <Section
+            title="Options"
+            description="Premium prices, the venue, and the charges of options trades: kept apart from the regular settings."
+          >
+            <OptionsSettings
+              form={form}
+              currency={currency}
+              underlyingExchange={String(form.watch('exchange') ?? '')}
+            />
+          </Section>
+        )}
+        {row && row.financialConfigVersion > 0 && (
+          <p className="-mt-2 text-xs text-subtle">Financial settings version {row.financialConfigVersion}.</p>
+        )}
 
         <Section title="Availability">
           <div className="grid gap-3 sm:grid-cols-[1fr_10rem] sm:items-start">
@@ -775,19 +1029,32 @@ export default function InstrumentsPage() {
   };
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const key = symbolSearchKey(q);
     return all.filter(
       (i) =>
         (show === 'all' || (show === 'archived' ? i.archivedAt : !i.archivedAt)) &&
-        (!q || [i.symbol, i.displayName, i.exchange ?? ''].some((v) => v.toLowerCase().includes(q))),
+        (!q ||
+          [i.symbol, i.displayName, i.exchange ?? '', i.options?.exchange ?? ''].some((v) =>
+            v.toLowerCase().includes(q),
+          ) ||
+          (key !== '' && symbolSearchKey(i.symbol).includes(key))),
     );
   }, [all, query, show]);
-  const typeLabel = (i: Row) => INSTRUMENT_TYPE_LABELS[i.assetClass as keyof typeof INSTRUMENT_TYPE_LABELS];
+  const typeLabel = (i: Row) =>
+    ASSET_CLASS_LABELS[i.assetClass as keyof typeof ASSET_CLASS_LABELS] ??
+    INSTRUMENT_TYPE_LABELS[i.assetClass as keyof typeof INSTRUMENT_TYPE_LABELS];
+  const methodsLabel = (i: Row) =>
+    [i.regularEnabled && 'Regular', i.optionsEnabled && 'Options'].filter(Boolean).join(' · ') || 'No method on';
+  const levelsLabel = (i: Row) =>
+    i.regularEnabled && i.defaultStopPoints !== null && i.defaultTargetPoints !== null
+      ? `SL ${formatPoints(i.defaultStopPoints)} · T1 ${formatPoints(i.defaultTargetPoints)} pts`
+      : '—';
   const impactOf = (i: Row) => brokerageFigures(i).impact;
   return (
     <>
       <PageHeader
         title="Instruments"
-        description="What one point is worth, the default levels, and the leverage and brokerage behind each return."
+        description="Each instrument once, with the ways it is traded: regular, options, or both, each with its own settings."
         action={
           <Button variant="primary" onClick={() => setEditing('new')}>
             <Plus className="size-4" aria-hidden /> New instrument
@@ -842,6 +1109,9 @@ export default function InstrumentsPage() {
                         <p className="text-xs text-muted">
                           {[i.displayName, typeLabel(i), i.exchange].filter(Boolean).join(' · ')}
                         </p>
+                        <p className="mt-0.5 text-xs font-medium" data-testid="instrument-methods">
+                          {methodsLabel(i)}
+                        </p>
                       </div>
                       <AvailabilityToggle row={i} busy={toggle.isPending} onToggle={() => toggle.mutate(i)} />
                     </div>
@@ -858,15 +1128,18 @@ export default function InstrumentsPage() {
                       </div>
                       <div>
                         <dt className="text-xs text-muted">Default levels</dt>
-                        <dd className="num">
-                          SL {formatPoints(i.defaultStopPoints)} · T1 {formatPoints(i.defaultTargetPoints)} pts
-                        </dd>
+                        <dd className="num">{levelsLabel(i)}</dd>
                       </div>
                       <div>
                         <dt className="text-xs text-muted">Returns</dt>
                         <dd className="num">
-                          {returnsSummary(i)}
-                          {impact && <span className="block text-xs text-muted">−{impact}% per trade</span>}
+                          {i.regularEnabled ? returnsSummary(i) : null}
+                          {i.regularEnabled && impact && (
+                            <span className="block text-xs text-muted">−{impact}% per trade</span>
+                          )}
+                          {i.optionsEnabled && (
+                            <span className="block text-xs text-muted">Options: {optionsSummary(i)}</span>
+                          )}
                         </dd>
                       </div>
                     </dl>
@@ -909,18 +1182,21 @@ export default function InstrumentsPage() {
                         <span className="block text-xs text-muted">
                           {[i.displayName, typeLabel(i), i.exchange].filter(Boolean).join(' · ')}
                         </span>
+                        <span className="block text-xs font-medium">{methodsLabel(i)}</span>
                       </td>
                       <td className="num px-4 py-2.5">
                         {i.pointSize} {i.quoteCurrency}
                         <span className="block text-xs text-muted">tick {i.tickSize}</span>
                       </td>
+                      <td className="num px-4 py-2.5">{levelsLabel(i)}</td>
                       <td className="num px-4 py-2.5">
-                        SL {formatPoints(i.defaultStopPoints)} pts
-                        <span className="block text-xs text-muted">T1 {formatPoints(i.defaultTargetPoints)} pts</span>
-                      </td>
-                      <td className="num px-4 py-2.5">
-                        {returnsSummary(i)}
-                        {impact && <span className="block text-xs text-muted">−{impact}% per trade</span>}
+                        {i.regularEnabled ? returnsSummary(i) : null}
+                        {i.regularEnabled && impact && (
+                          <span className="block text-xs text-muted">−{impact}% per trade</span>
+                        )}
+                        {i.optionsEnabled && (
+                          <span className="block text-xs text-muted">Options: {optionsSummary(i)}</span>
+                        )}
                       </td>
                       <td className="num px-4 py-2.5">{i.tradeCount}</td>
                       <td className="px-4 py-2.5">

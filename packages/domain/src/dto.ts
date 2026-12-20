@@ -23,7 +23,9 @@ import type { EnquiryChannel, EnquiryOutcome, EnquiryStatus } from './support.js
 import type { TemplateTone } from './templates.js';
 import type { LatestInstruction } from './stop-loss.js';
 import type { PublishMode, TradeCategory, TradeType } from './trade-type.js';
-import type { OptionContract } from './options.js';
+import type { TradeOption } from './options.js';
+import type { TradingMethod } from './instrument.js';
+import type { OptionsSetup } from './trading-methods.js';
 import type { FinancialConfig, PeriodReturns, ReturnsSummary, TradeReturns } from './returns.js';
 
 /** Response shapes. The API constructs these explicitly; nothing else crosses the boundary. */
@@ -99,8 +101,10 @@ export interface TradeSummary {
   assetClass: string;
   /** Where it trades, when known. */
   exchange: string | null;
+  /** REGULAR, or OPTIONS for a trade on an option contract. Absent in copies cached by older apps: see `option`. */
+  tradingMethod?: TradingMethod;
   /** The option contract, for an options trade; null otherwise. */
-  option: OptionContract | null;
+  option: TradeOption | null;
   /**
    * Percentage return once the trade has fully closed, from its recorded entry and exits and the financial terms it
    * was published with. Null where the response does not include results (lists of open trades).
@@ -293,8 +297,10 @@ export interface PublicTradeRecord {
   /** The record was corrected after publication. */
   corrected: boolean;
   assetClass: string;
+  /** REGULAR, or OPTIONS for a trade on an option contract. Absent in copies cached by older apps: see `option`. */
+  tradingMethod?: TradingMethod;
   /** The option contract, for an options trade. */
-  option: OptionContract | null;
+  option: TradeOption | null;
   /** When the trade became active. */
   activatedAt: string | null;
   /** Of a finished trade only: the entry its result is measured from, and the exit averaged over partial exits. */
@@ -334,6 +340,8 @@ export interface PublicPerformanceResponse extends PerformanceSummary {
   weeklyReturns: ({ week: string } & PeriodReturns)[];
   /** Instrument types that have trades in this record, for the type filter. */
   instrumentTypes: string[];
+  /** Regular, options, or both: the methods with trades in this record. Absent from an older server. */
+  methods?: TradingMethod[];
   dataResetAt: string | null;
   disclosures: {
     riskDisclosure: string;
@@ -609,6 +617,13 @@ export interface SubscribersPage {
 
 export interface InstrumentRow extends InstrumentSpec, FinancialConfig {
   id: string;
+  /** Regular trading switched on. At least one method is on for an active instrument. */
+  regularEnabled: boolean;
+  optionsEnabled: boolean;
+  /** The options setup: premium prices, venue, lot and options charges. Null until options were set up once. */
+  options: OptionsSetup | null;
+  /** Expiries already used on this instrument's options trades that have not passed yet, soonest first. */
+  optionExpiries: string[];
   active: boolean;
   sortOrder: number;
   exchange: string | null;

@@ -318,39 +318,61 @@ model SubscriptionEvent {
 }
 
 model Instrument {
-  id                     String          @id @default(uuid()) @db.Uuid
-  symbol                 String          @unique
-  displayName            String          @map("display_name")
-  assetClass             String          @map("asset_class")
-  quoteCurrency          String          @map("quote_currency")
-  pricePrecision         Int             @map("price_precision")
-  tickSize               Decimal         @map("tick_size") @db.Decimal(24, 8)
-  pointSize              Decimal         @map("point_size") @db.Decimal(24, 8)
-  defaultTargetPoints    Decimal         @map("default_target_points") @db.Decimal(24, 8)
-  defaultStopPoints      Decimal         @map("default_stop_points") @db.Decimal(24, 8)
-  defaultTarget2Points   Decimal?        @map("default_target2_points") @db.Decimal(24, 8)
-  defaultTarget3Points   Decimal?        @map("default_target3_points") @db.Decimal(24, 8)
-  contractMultiplier     Decimal?        @map("contract_multiplier") @db.Decimal(24, 8)
-  unitLabel              String          @map("unit_label")
-  active                 Boolean         @default(true)
-  sortOrder              Int             @default(100) @map("sort_order")
-  exchange               String?
+  id                          String          @id @default(uuid()) @db.Uuid
+  symbol                      String          @unique
+  displayName                 String          @map("display_name")
+  assetClass                  String          @map("asset_class")
+  quoteCurrency               String          @map("quote_currency")
+  pricePrecision              Int             @map("price_precision")
+  tickSize                    Decimal         @map("tick_size") @db.Decimal(24, 8)
+  pointSize                   Decimal         @map("point_size") @db.Decimal(24, 8)
+  /// Regular levels. Null only on an instrument without regular trading.
+  defaultTargetPoints         Decimal?        @map("default_target_points") @db.Decimal(24, 8)
+  defaultStopPoints           Decimal?        @map("default_stop_points") @db.Decimal(24, 8)
+  defaultTarget2Points        Decimal?        @map("default_target2_points") @db.Decimal(24, 8)
+  defaultTarget3Points        Decimal?        @map("default_target3_points") @db.Decimal(24, 8)
+  contractMultiplier          Decimal?        @map("contract_multiplier") @db.Decimal(24, 8)
+  unitLabel                   String          @map("unit_label")
+  active                      Boolean         @default(true)
+  sortOrder                   Int             @default(100) @map("sort_order")
+  exchange                    String?
   /// Retired. Cannot be used for new signals; trades already published keep it.
-  archivedAt             DateTime?       @map("archived_at") @db.Timestamptz(3)
+  archivedAt                  DateTime?       @map("archived_at") @db.Timestamptz(3)
   /// Financial settings for percentage returns. Missing is never zero. Percentages as percentages: 0.07 is 0.07%.
-  roiModel               RoiModel?       @map("roi_model")
-  leverage               Decimal?        @db.Decimal(24, 8)
-  brokerageModel         BrokerageModel? @map("brokerage_model")
-  brokerageRoundTripPct  Decimal?        @map("brokerage_round_trip_pct") @db.Decimal(12, 8)
-  brokerageEntryPct      Decimal?        @map("brokerage_entry_pct") @db.Decimal(12, 8)
-  brokerageExitPct       Decimal?        @map("brokerage_exit_pct") @db.Decimal(12, 8)
-  brokerageFixed         Decimal?        @map("brokerage_fixed") @db.Decimal(24, 8)
-  lotSize                Decimal?        @map("lot_size") @db.Decimal(24, 8)
-  referenceMargin        Decimal?        @map("reference_margin") @db.Decimal(24, 8)
-  /// Goes up by one with each change to the settings above.
-  financialConfigVersion Int             @default(0) @map("financial_config_version")
-  createdAt              DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt              DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  roiModel                    RoiModel?       @map("roi_model")
+  leverage                    Decimal?        @db.Decimal(24, 8)
+  brokerageModel              BrokerageModel? @map("brokerage_model")
+  brokerageRoundTripPct       Decimal?        @map("brokerage_round_trip_pct") @db.Decimal(12, 8)
+  brokerageEntryPct           Decimal?        @map("brokerage_entry_pct") @db.Decimal(12, 8)
+  brokerageExitPct            Decimal?        @map("brokerage_exit_pct") @db.Decimal(12, 8)
+  brokerageFixed              Decimal?        @map("brokerage_fixed") @db.Decimal(24, 8)
+  lotSize                     Decimal?        @map("lot_size") @db.Decimal(24, 8)
+  referenceMargin             Decimal?        @map("reference_margin") @db.Decimal(24, 8)
+  /// Goes up by one with each change to the regular or options financial settings.
+  financialConfigVersion      Int             @default(0) @map("financial_config_version")
+  /// Trading methods, switched on independently. At least one is on while the instrument is active.
+  regularEnabled              Boolean         @default(true) @map("regular_enabled")
+  optionsEnabled              Boolean         @default(false) @map("options_enabled")
+  /// The options setup: premium prices, venue and naming, lot and charges. Never copied from the regular settings.
+  optionExchange              String?         @map("option_exchange")
+  /// CALL_PUT or CE_PE: how the venue names calls and puts.
+  optionLabels                String?         @map("option_labels")
+  optionPricePrecision        Int?            @map("option_price_precision")
+  optionTickSize              Decimal?        @map("option_tick_size") @db.Decimal(24, 8)
+  optionPointSize             Decimal?        @map("option_point_size") @db.Decimal(24, 8)
+  optionDefaultTargetPoints   Decimal?        @map("option_default_target_points") @db.Decimal(24, 8)
+  optionDefaultTarget2Points  Decimal?        @map("option_default_target2_points") @db.Decimal(24, 8)
+  optionDefaultTarget3Points  Decimal?        @map("option_default_target3_points") @db.Decimal(24, 8)
+  optionDefaultStopPoints     Decimal?        @map("option_default_stop_points") @db.Decimal(24, 8)
+  optionLotSize               Decimal?        @map("option_lot_size") @db.Decimal(24, 8)
+  optionBrokerageModel        BrokerageModel? @map("option_brokerage_model")
+  optionBrokerageRoundTripPct Decimal?        @map("option_brokerage_round_trip_pct") @db.Decimal(12, 8)
+  optionBrokerageEntryPct     Decimal?        @map("option_brokerage_entry_pct") @db.Decimal(12, 8)
+  optionBrokerageExitPct      Decimal?        @map("option_brokerage_exit_pct") @db.Decimal(12, 8)
+  optionBrokerageFixed        Decimal?        @map("option_brokerage_fixed") @db.Decimal(24, 8)
+  optionReferenceMargin       Decimal?        @map("option_reference_margin") @db.Decimal(24, 8)
+  createdAt                   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   trades Trade[]
 

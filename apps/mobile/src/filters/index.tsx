@@ -11,6 +11,9 @@ import {
   TRADE_TYPE_LABELS,
   TRADE_TYPES,
   type TradeType,
+  TRADING_METHOD_LABELS,
+  TRADING_METHODS,
+  type TradingMethod,
 } from '@signaldesk/domain';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
@@ -230,6 +233,11 @@ const TYPE_OPTIONS: readonly { value: 'ANY' | TradeType; label: string; testID: 
   ...TRADE_TYPES.map((t) => ({ value: t, label: TRADE_TYPE_LABELS[t], testID: `filter-type-${t}` })),
 ];
 
+const METHOD_OPTIONS: readonly { value: 'ANY' | TradingMethod; label: string; testID: string }[] = [
+  { value: 'ANY', label: 'All', testID: 'filter-method-any' },
+  ...TRADING_METHODS.map((m) => ({ value: m, label: TRADING_METHOD_LABELS[m], testID: `filter-method-${m}` })),
+];
+
 export function FilterSheet({
   visible,
   value,
@@ -314,6 +322,17 @@ export function FilterSheet({
           options={TYPE_OPTIONS}
           value={draft.tradeType ?? 'ANY'}
           onChange={(v) => setDraft({ ...draft, tradeType: v === 'ANY' ? null : v })}
+        />
+      </View>
+      <View style={{ gap: space.sm }}>
+        <T v="label" c="muted" style={styles.caps}>
+          Method
+        </T>
+        <Segmented
+          label="Method"
+          options={METHOD_OPTIONS}
+          value={draft.method ?? 'ANY'}
+          onChange={(v) => setDraft({ ...draft, method: v === 'ANY' ? null : v })}
         />
       </View>
       {extra}
@@ -426,6 +445,14 @@ export function FilterBar({
               label={TRADE_TYPE_LABELS[value.tradeType]}
               on
               onPress={() => onChange({ ...value, tradeType: null })}
+            />
+          )}
+          {value.method && (
+            <Chip
+              icon="close"
+              label={TRADING_METHOD_LABELS[value.method]}
+              on
+              onPress={() => onChange({ ...value, method: null })}
             />
           )}
           {value.symbols.length > 1 &&

@@ -4,7 +4,10 @@ import {
   INSTRUMENT_TYPE_LABELS,
   INSTRUMENT_TYPES,
   type InstrumentType,
+  SYMBOL_MAX,
   type TradeCategory,
+  TRADING_METHODS,
+  type TradingMethod,
   type TradeType,
   TRADE_TYPE_LABELS,
   TRADE_TYPES,
@@ -28,6 +31,8 @@ export interface RecordFilters {
   direction: Direction | '';
   /** Instruments of one type, such as index options. With a side: options buying or options selling. */
   instrumentType: InstrumentType | '';
+  /** Regular trades or options trades, on any instrument. */
+  method: TradingMethod | '';
 }
 
 export const PERIODS: { value: Period; label: string; days?: number }[] = [
@@ -47,6 +52,7 @@ export const DEFAULT_FILTERS: RecordFilters = {
   tradeType: '',
   direction: '',
   instrumentType: '',
+  method: '',
 };
 
 const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -64,6 +70,7 @@ export function parseFilters(q: Search): RecordFilters {
   const type = one(q, 'type').toUpperCase();
   const side = one(q, 'side').toUpperCase();
   const kind = one(q, 'kind').toUpperCase().replace(/-/g, '_');
+  const method = one(q, 'method').toUpperCase();
   // start/end, not from/to: `from=app` already says the page was opened from the phone app.
   const from = one(q, 'start');
   const to = one(q, 'end');
@@ -73,15 +80,16 @@ export function parseFilters(q: Search): RecordFilters {
     period: custom ? 'CUSTOM' : (PERIODS.find((p) => p.value === period && p.value !== 'CUSTOM')?.value ?? 'ALL'),
     from: custom && LOCAL_DATE.test(from) ? from : '',
     to: custom && LOCAL_DATE.test(to) ? to : '',
-    symbol: one(q, 'instrument').slice(0, 24),
+    symbol: one(q, 'instrument').slice(0, SYMBOL_MAX),
     tradeType: (TRADE_TYPES as readonly string[]).includes(type) ? (type as TradeType) : '',
     direction: (DIRECTIONS as readonly string[]).includes(side) ? (side as Direction) : '',
     instrumentType: (INSTRUMENT_TYPES as readonly string[]).includes(kind) ? (kind as InstrumentType) : '',
+    method: (TRADING_METHODS as readonly string[]).includes(method) ? (method as TradingMethod) : '',
   };
 }
 
 /** The address parameters the record uses. Others (such as `from=app`) are left as they are. */
-const KEYS = ['record', 'period', 'start', 'end', 'instrument', 'type', 'side', 'kind'];
+const KEYS = ['record', 'period', 'start', 'end', 'instrument', 'type', 'side', 'kind', 'method'];
 
 /** Writes these filters into an address: only what differs from the default, in plain words. */
 export function writeFilters(q: URLSearchParams, f: RecordFilters): URLSearchParams {
@@ -96,12 +104,20 @@ export function writeFilters(q: URLSearchParams, f: RecordFilters): URLSearchPar
   if (f.tradeType) q.set('type', f.tradeType.toLowerCase());
   if (f.direction) q.set('side', f.direction.toLowerCase());
   if (f.instrumentType) q.set('kind', f.instrumentType.toLowerCase().replace(/_/g, '-'));
+  if (f.method) q.set('method', f.method.toLowerCase());
   return q;
 }
 
 /** Any filter besides the record itself (regular or positional). */
 export function isFiltered(f: RecordFilters): boolean {
-  return f.period !== 'ALL' || f.symbol !== '' || f.tradeType !== '' || f.direction !== '' || f.instrumentType !== '';
+  return (
+    f.period !== 'ALL' ||
+    f.symbol !== '' ||
+    f.tradeType !== '' ||
+    f.direction !== '' ||
+    f.instrumentType !== '' ||
+    f.method !== ''
+  );
 }
 
 function localDate(d: Date): string {
@@ -121,6 +137,7 @@ export function apiQuery(f: RecordFilters, now = new Date()) {
     tradeType: f.tradeType || undefined,
     direction: f.direction || undefined,
     instrumentType: f.instrumentType || undefined,
+    method: f.method || undefined,
   };
 }
 
@@ -129,6 +146,7 @@ export function describeFilters(f: RecordFilters, formatDate: (d: string) => str
   const side = f.direction === 'BUY' ? 'Buy signals' : f.direction === 'SELL' ? 'Sell signals' : 'All signals';
   const parts = [f.symbol ? `${side} on ${f.symbol}` : side];
   if (f.instrumentType) parts.push(INSTRUMENT_TYPE_LABELS[f.instrumentType].toLowerCase());
+  if (f.method) parts.push(f.method === 'OPTIONS' ? 'options trades' : 'regular trades');
   if (f.tradeType) parts.push(`${TRADE_TYPE_LABELS[f.tradeType].toLowerCase()} trades`);
   const period = PERIODS.find((p) => p.value === f.period);
   if (period?.days) parts.push(`published in the last ${period.days === 365 ? 'year' : period.label}`);

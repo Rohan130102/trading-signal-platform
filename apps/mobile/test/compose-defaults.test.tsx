@@ -20,7 +20,15 @@ jest.mock('@/lib/api', () => ({
 const get = api.get as jest.Mock;
 
 /** Two default targets, as BTC/USD has: 150 and 220 points, 1 point = 1 USD; stop 180 points. */
-const BTC: InstrumentSpec & { id: string; active: boolean; sortOrder: number } = {
+const BTC: InstrumentSpec & {
+  id: string;
+  active: boolean;
+  sortOrder: number;
+  regularEnabled: boolean;
+  optionsEnabled: boolean;
+  options: null;
+  optionExpiries: string[];
+} = {
   id: 'btc',
   active: true,
   sortOrder: 1,
@@ -37,6 +45,10 @@ const BTC: InstrumentSpec & { id: string; active: boolean; sortOrder: number } =
   defaultStopPoints: '180',
   contractMultiplier: '1',
   unitLabel: 'BTC',
+  regularEnabled: true,
+  optionsEnabled: false,
+  options: null,
+  optionExpiries: [],
 };
 
 beforeEach(() => {

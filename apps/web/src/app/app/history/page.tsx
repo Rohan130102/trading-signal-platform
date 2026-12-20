@@ -11,6 +11,8 @@ import {
   type TradeSummary,
   type TradeType,
   type TradeCategory,
+  TRADING_METHOD_LABELS,
+  type TradingMethod,
   tradeName,
 } from '@signaldesk/domain';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,7 +25,13 @@ import { InstrumentPicker } from '@/components/instrument-picker';
 import { RoiHeadline } from '@/components/returns';
 import { FilterChip } from '@/components/filter-chip';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
-import { CategoryFilter, PositionalBadge, TradeTypeBadge, TradeTypeFilter } from '@/components/trade-extras';
+import {
+  CategoryFilter,
+  MethodFilter,
+  PositionalBadge,
+  TradeTypeBadge,
+  TradeTypeFilter,
+} from '@/components/trade-extras';
 import {
   Badge,
   Button,
@@ -57,6 +65,7 @@ const INITIAL = {
   status: '' as TradeStatus | '',
   tradeType: '' as TradeType | '',
   category: '' as TradeCategory | '',
+  method: '' as TradingMethod | '',
   from: '',
   to: '',
   view: '' as '' | 'cleared',
@@ -182,6 +191,7 @@ function HistoryPage() {
   if (filters.to) chips.push({ label: `To ${dateLabel(filters.to)}`, clear: { to: '' } });
   if (filters.category) chips.push({ label: TRADE_CATEGORY_LABELS[filters.category], clear: { category: '' } });
   if (filters.tradeType) chips.push({ label: TRADE_TYPE_LABELS[filters.tradeType], clear: { tradeType: '' } });
+  if (filters.method) chips.push({ label: TRADING_METHOD_LABELS[filters.method], clear: { method: '' } });
   const sheetCount = chips.length + (cleared ? 1 : 0);
 
   return (
@@ -265,7 +275,9 @@ function HistoryPage() {
             <Button
               variant="ghost"
               disabled={sheetCount === 0}
-              onClick={() => update({ status: '', from: '', to: '', category: '', tradeType: '', view: '' })}
+              onClick={() =>
+                update({ status: '', from: '', to: '', category: '', tradeType: '', method: '', view: '' })
+              }
             >
               Reset
             </Button>
@@ -309,6 +321,10 @@ function HistoryPage() {
           <div>
             <p className="mb-1.5 text-[13px] font-medium text-muted">Type</p>
             <TradeTypeFilter value={filters.tradeType || null} onChange={(v) => update({ tradeType: v ?? '' })} />
+          </div>
+          <div>
+            <p className="mb-1.5 text-[13px] font-medium text-muted">Method</p>
+            <MethodFilter value={filters.method || null} onChange={(v) => update({ method: v ?? '' })} />
           </div>
           <div className="rounded-lg border border-line px-3">
             <Switch

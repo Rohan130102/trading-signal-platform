@@ -69,6 +69,8 @@ export function calculateLevels(input: CalculateInput): CalculatedLevels {
   const sign = direction === 'BUY' ? 1 : -1;
   const targetPoints = input.targetPoints ?? defaultTargetPoints(spec);
   const stopPoints = input.stopPoints ?? spec.defaultStopPoints;
+  // Callers check hasDefaultLevels first: a setup without default distances has its levels typed by hand.
+  if (stopPoints === null || targetPoints.length === 0) throw new Error('No default distances to calculate from.');
 
   const tRef = targetReference(direction, entry);
   const sRef = stopReference(direction, entry);

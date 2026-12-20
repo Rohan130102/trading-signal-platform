@@ -531,7 +531,7 @@ export default function AdminTradePage() {
             {!t.deletion && <PublicListing trade={t} />}
             <div className="border-t border-line p-3">
               <Link
-                href={`/admin/compose?symbol=${encodeURIComponent(t.symbol)}&direction=${t.direction}`}
+                href={`/admin/compose?symbol=${encodeURIComponent(t.symbol)}&direction=${t.direction}${t.option ? '&method=OPTIONS' : ''}`}
                 className="inline-flex min-h-9 items-center text-[13px] text-muted underline underline-offset-2 hover:text-text"
               >
                 Publish a new signal on {t.symbol}

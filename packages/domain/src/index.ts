@@ -29,3 +29,4 @@ export * from './subscription.js';
 export * from './support.js';
 export * from './templates.js';
 export * from './trade-type.js';
+export * from './trading-methods.js';

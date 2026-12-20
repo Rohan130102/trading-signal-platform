@@ -18,9 +18,11 @@ import {
   summarizePerformance,
   summarizeReturns,
   TRADE_TYPES,
+  TRADING_METHODS,
   type TradeAggregate,
   type TradeCategory,
   type TradeType,
+  type TradingMethod,
 } from '@signaldesk/domain';
 import { env } from '../config/env.js';
 import { Prisma, PrismaService } from '../db/prisma.service.js';
@@ -42,6 +44,8 @@ export interface PerformanceFilter {
   category: TradeCategory;
   /** Instruments of one type, as they were when each trade was published. */
   instrumentType?: string;
+  /** Regular or options trades only. */
+  method?: TradingMethod;
 }
 
 /**
@@ -75,6 +79,7 @@ export class PerformanceService {
       ...(filter.tradeType ? { tradeType: filter.tradeType } : {}),
       ...(filter.direction ? { direction: filter.direction } : {}),
       ...(filter.instrumentType ? { instrumentSpec: { path: ['assetClass'], equals: filter.instrumentType } } : {}),
+      ...(filter.method ? { optionRight: filter.method === 'OPTIONS' ? { not: null } : null } : {}),
       ...(filter.from || filter.to
         ? {
             publishedAt: {
@@ -223,6 +228,7 @@ export class PerformanceService {
       monthlyReturns: monthlyReturns(returnsTrades, tz),
       weeklyReturns: weeklyReturns(returnsTrades, tz),
       instrumentTypes: [...new Set(rows.map(({ spec }) => spec.assetClass))].sort(),
+      methods: TRADING_METHODS.filter((m) => rows.some(({ row }) => (row.optionRight !== null) === (m === 'OPTIONS'))),
     };
   }
 }

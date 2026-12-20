@@ -40,7 +40,10 @@ export const BROKERAGE_MODEL_LABELS: Record<BrokerageModel, string> = {
   FIXED_PER_LOT: 'Fixed amount per lot, per order',
 };
 
-/** Instrument types. Options carry a contract (expiry, strike, CE or PE) on each trade. */
+/**
+ * Instrument types as recorded on trades. INDEX_OPTION and STOCK_OPTION are from before trading methods, when options
+ * were a type; new instruments use ASSET_CLASSES (trading-methods.ts) with options switched on as a method.
+ */
 export const INSTRUMENT_TYPES = [
   'CRYPTO',
   'COMMODITY',
@@ -157,7 +160,11 @@ const MAX_PERCENT = new Dec(100);
  * Checks the values an administrator typed. Missing values are allowed (results then say what is missing); invalid
  * ones are not: negative, non-numeric, out of range, or a model that does not fit the instrument type.
  */
-export function validateFinancialConfig(config: FinancialConfig, assetClass: string): Issue[] {
+/**
+ * `method` is the trading method these settings are for (REGULAR or OPTIONS). An instrument type from before trading
+ * methods (INDEX_OPTION, STOCK_OPTION, CRYPTO...) is still understood: option types mean options.
+ */
+export function validateFinancialConfig(config: FinancialConfig, method: string): Issue[] {
   const issues: Issue[] = [];
   const number = (field: keyof FinancialConfig, label: string, value: string | null, opts: { zero: boolean }) => {
     if (value === null) return null;
@@ -195,7 +202,7 @@ export function validateFinancialConfig(config: FinancialConfig, assetClass: str
   number('referenceMargin', 'Margin per lot', config.referenceMargin, { zero: false });
   if (issues.length > 0) return issues;
 
-  const option = isOptionType(assetClass);
+  const option = method === 'OPTIONS' || isOptionType(method);
   if (config.roiModel === 'OPTION_PREMIUM' && !option) {
     issues.push({ field: 'roiModel', code: 'MODEL_MISMATCH', message: 'The option premium model is for options.' });
   }

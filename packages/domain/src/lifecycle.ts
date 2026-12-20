@@ -1,4 +1,4 @@
-import { type OptionContract, optionInstrumentLabel } from './options.js';
+import { type OptionContract, optionInstrumentLabel, type TradeOption } from './options.js';
 import type { TradeCommand } from './contracts.js';
 import { canon, Dec, type DecimalString, toDec } from './decimal.js';
 import {
@@ -124,8 +124,8 @@ export interface EventPayload {
   tradeCategory?: TradeCategory;
   /** Present on events of trial trades, which only administrators ever see. */
   trial?: true;
-  /** Present on events of options trades: the contract the prices are premiums of. */
-  option?: OptionContract;
+  /** Present on events of options trades: the contract the prices are premiums of, with the venue's naming. */
+  option?: TradeOption;
   // STOP_MOVED
   previousStop?: DecimalString;
   newStop?: DecimalString;
@@ -380,7 +380,9 @@ function baseContext(s: TradeState): TemplateContext {
   return {
     ref: s.ref,
     // "NIFTY 24500 CE · 24 DEC" for an options trade, so every alert names the contract, not just the underlying.
-    instrument: s.option ? optionInstrumentLabel(s.spec.symbol, s.option) : s.spec.symbol,
+    instrument: s.option
+      ? optionInstrumentLabel(s.spec.symbol, s.option, undefined, s.spec.optionLabels)
+      : s.spec.symbol,
     direction: s.direction,
     entry: entryMoneyLabel(s.spec, s.entry),
     stop: s.stopLoss === null ? null : moneyLabel(s.spec, s.stopLoss),
@@ -400,7 +402,7 @@ function basePayload(s: TradeState): EventPayload {
     symbol: s.spec.symbol,
     direction: s.direction,
     pricePrecision: s.spec.pricePrecision,
-    ...(s.option ? { option: s.option } : {}),
+    ...(s.option ? { option: s.spec.optionLabels ? { ...s.option, labels: s.spec.optionLabels } : s.option } : {}),
   };
 }
 

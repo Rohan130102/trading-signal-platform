@@ -7,8 +7,14 @@ import {
   computeTradeReturns,
   eventCategory,
   ROI_CALCULATION_VERSION,
+  type FinancialConfig,
+  financialConfigForMethod,
   type FinancialTerms,
-  type OptionContract,
+  type InstrumentSetups,
+  type OptionLabels,
+  type OptionsSetup,
+  type TradeOption,
+  type TradingMethod,
   type EventPayload,
   type EventType,
   type FeedEvent,
@@ -167,19 +173,25 @@ export function toTradeSummary(row: TradeWithLast, extras: TradeExtras = NO_EXTR
     attachmentCount: extras.attachmentCount,
     assetClass: spec.assetClass,
     exchange: spec.exchange ?? null,
+    tradingMethod: row.optionRight ? 'OPTIONS' : 'REGULAR',
     option: toOptionContract(row),
   };
 }
 
-/** The option contract of an options trade, or null. The database keeps all three together or none. */
+/**
+ * The option contract of an options trade, or null, with the call/put naming it was published with. The database
+ * keeps all three parts together or none.
+ */
 export function toOptionContract(
-  row: Pick<TradeRow, 'optionExpiry' | 'optionStrike' | 'optionRight'>,
-): OptionContract | null {
+  row: Pick<TradeRow, 'optionExpiry' | 'optionStrike' | 'optionRight' | 'instrumentSpec'>,
+): TradeOption | null {
   if (!row.optionExpiry || row.optionStrike === null || !row.optionRight) return null;
+  const labels = (row.instrumentSpec as unknown as InstrumentSpec | null)?.optionLabels;
   return {
     expiry: row.optionExpiry.toISOString().slice(0, 10),
     strike: str(row.optionStrike) as string,
     right: row.optionRight,
+    ...(labels ? { labels } : {}),
   };
 }
 
@@ -221,15 +233,18 @@ export function toPublicOutcome(row: ReturnsRow): PublicOutcome | null {
   };
 }
 
-export function instrumentToSpec(row: Prisma.InstrumentGetPayload<object>): InstrumentSpec {
+type InstrumentDbRow = Prisma.InstrumentGetPayload<object>;
+
+/** The instrument's identity and regular price settings, as stored. */
+export function instrumentToSpec(row: InstrumentDbRow): InstrumentSpec {
   return {
     symbol: row.symbol,
     displayName: row.displayName,
     assetClass: row.assetClass,
     quoteCurrency: row.quoteCurrency,
     pricePrecision: row.pricePrecision,
-    tickSize: str(row.tickSize),
-    pointSize: str(row.pointSize),
+    tickSize: str(row.tickSize) as string,
+    pointSize: str(row.pointSize) as string,
     defaultTargetPoints: str(row.defaultTargetPoints),
     defaultStopPoints: str(row.defaultStopPoints),
     defaultTarget2Points: str(row.defaultTarget2Points),
@@ -240,8 +255,42 @@ export function instrumentToSpec(row: Prisma.InstrumentGetPayload<object>): Inst
   };
 }
 
-/** The instrument's financial settings as configured now. Trades keep a copy taken when they were published. */
-export function instrumentFinancials(row: Prisma.InstrumentGetPayload<object>) {
+/** The options setup as stored, or null if options were never set up on this instrument. */
+export function instrumentOptions(row: InstrumentDbRow): OptionsSetup | null {
+  if (row.optionPricePrecision === null || row.optionTickSize === null || row.optionLabels === null) return null;
+  return {
+    exchange: row.optionExchange,
+    labels: row.optionLabels as OptionLabels,
+    pricePrecision: row.optionPricePrecision,
+    tickSize: str(row.optionTickSize) as string,
+    pointSize: (str(row.optionPointSize) ?? '1') as string,
+    defaultTargetPoints: str(row.optionDefaultTargetPoints),
+    defaultStopPoints: str(row.optionDefaultStopPoints),
+    defaultTarget2Points: str(row.optionDefaultTarget2Points),
+    defaultTarget3Points: str(row.optionDefaultTarget3Points),
+    lotSize: str(row.optionLotSize),
+    brokerageModel: row.optionBrokerageModel,
+    brokerageRoundTripPct: str(row.optionBrokerageRoundTripPct),
+    brokerageEntryPct: str(row.optionBrokerageEntryPct),
+    brokerageExitPct: str(row.optionBrokerageExitPct),
+    brokerageFixed: str(row.optionBrokerageFixed),
+    referenceMargin: str(row.optionReferenceMargin),
+  };
+}
+
+/** Everything about an instrument a trade can be built from: identity, regular setup and options setup. */
+export function instrumentSetups(row: InstrumentDbRow): InstrumentSetups {
+  return {
+    ...instrumentToSpec(row),
+    ...instrumentFinancials(row),
+    regularEnabled: row.regularEnabled,
+    optionsEnabled: row.optionsEnabled,
+    options: instrumentOptions(row),
+  };
+}
+
+/** The instrument's regular financial settings as configured now. Trades keep a copy taken when they were published. */
+export function instrumentFinancials(row: InstrumentDbRow): FinancialConfig {
   return {
     roiModel: row.roiModel,
     leverage: str(row.leverage),
@@ -256,11 +305,17 @@ export function instrumentFinancials(row: Prisma.InstrumentGetPayload<object>) {
 }
 
 /**
- * The financial terms a new trade keeps: a copy of the instrument's settings as they are at publication, so a later
- * change never alters its return. Null when the instrument has none: the trade then shows no return, never zero.
+ * The financial terms a new trade keeps: a copy of the settings of its trading method as they are at publication, so a
+ * later change never alters its return. A regular trade copies the regular settings; an options trade copies the
+ * options settings only (measured on the premium, or a sale on its margin), never the regular leverage or brokerage.
+ * Null when a regular trade's instrument has no settings: the trade then shows no return, never zero.
  */
-export function financialTermsAt(row: Prisma.InstrumentGetPayload<object>, now: Date): FinancialTerms | null {
-  const config = instrumentFinancials(row);
+export function financialTermsAt(
+  row: InstrumentDbRow,
+  now: Date,
+  method: TradingMethod = 'REGULAR',
+): FinancialTerms | null {
+  const config = financialConfigForMethod(instrumentSetups(row), method);
   if (Object.values(config).every((v) => v === null)) return null;
   return {
     ...config,

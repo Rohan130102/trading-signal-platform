@@ -19,6 +19,8 @@ import {
   type TradeType,
   type PublishMode,
   type TradeCategory,
+  symbolSearchKey,
+  type TradingMethod,
 } from '@signaldesk/domain';
 import { notFound } from '../common/http.js';
 import { Prisma, PrismaService, str } from '../db/prisma.service.js';
@@ -48,6 +50,8 @@ export interface HistoryFilter {
   direction?: Direction;
   tradeType?: TradeType;
   category?: TradeCategory;
+  /** Regular or options trades only. Left out: both. */
+  method?: TradingMethod;
   /** Administrators only. Subscriber queries never see a trial, whatever is asked (see AudienceService). */
   mode?: 'ANY' | PublishMode;
   status?: TradeStatus;
@@ -141,6 +145,13 @@ export class TradesQueries {
     const tz = await this.settings.timezone();
     const q = filter.q?.trim();
     const symbols = [...new Set([...(filter.symbols ?? []), ...(filter.symbol ? [filter.symbol] : [])])];
+    // "btcusd" finds BTC/USD and BTC-USD: instruments matched on letters and digits only (a small table).
+    const qKey = q ? symbolSearchKey(q) : '';
+    const keyMatches = qKey
+      ? (await this.prisma.instrument.findMany({ select: { id: true, symbol: true, displayName: true } }))
+          .filter((i) => symbolSearchKey(i.symbol).includes(qKey) || symbolSearchKey(i.displayName).includes(qKey))
+          .map((i) => i.id)
+      : [];
     const grouped = filter.group ? statusesForGroup(filter.group) : null;
     return {
       AND: [
@@ -158,6 +169,7 @@ export class TradesQueries {
       ...(filter.direction ? { direction: filter.direction } : {}),
       ...(filter.tradeType ? { tradeType: filter.tradeType } : {}),
       ...(filter.category ? { category: filter.category } : {}),
+      ...(filter.method ? { optionRight: filter.method === 'OPTIONS' ? { not: null } : null } : {}),
       ...(filter.mode && filter.mode !== 'ANY' ? { publishMode: filter.mode } : {}),
       ...(filter.visibility === 'HIDDEN' ? { id: { in: hiddenIds ?? [] } } : {}),
       ...(filter.visibility === 'SHOWN' && (hiddenIds?.length ?? 0) > 0 ? { id: { notIn: hiddenIds } } : {}),
@@ -171,6 +183,8 @@ export class TradesQueries {
             OR: [
               { ref: { contains: q, mode: 'insensitive' } },
               { instrument: { symbol: { contains: q, mode: 'insensitive' } } },
+              { instrument: { displayName: { contains: q, mode: 'insensitive' } } },
+              ...(keyMatches.length > 0 ? [{ instrumentId: { in: keyMatches } }] : []),
               { commentary: { contains: q, mode: 'insensitive' } },
             ],
           }

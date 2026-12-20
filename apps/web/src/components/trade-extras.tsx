@@ -15,6 +15,8 @@ import {
   TRADE_TYPES,
   type TradeAttachmentView,
   type TradeType,
+  TRADING_METHOD_LABELS,
+  type TradingMethod,
 } from '@signaldesk/domain';
 import { clsx } from 'clsx';
 import {
@@ -124,6 +126,42 @@ export function TradeDisclaimer({
         <p className="text-xs text-subtle">Version {d.version}</p>
       </div>
     </details>
+  );
+}
+
+/** Regular or options trades, or both: one instrument (BTC/USD) can have both. */
+export function MethodFilter({
+  value,
+  onChange,
+  className,
+}: {
+  value: TradingMethod | null;
+  onChange: (value: TradingMethod | null) => void;
+  className?: string;
+}) {
+  const options: (TradingMethod | null)[] = [null, 'REGULAR', 'OPTIONS'];
+  return (
+    <div role="group" aria-label="Trading method" className={clsx('flex flex-wrap gap-1.5', className)}>
+      {options.map((option) => {
+        const selected = option === value;
+        return (
+          <button
+            key={option ?? 'ALL'}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => onChange(option)}
+            className={clsx(
+              'min-h-9 rounded-full border px-3 text-[13px] font-medium transition-colors',
+              selected
+                ? 'border-text/70 bg-surface text-text'
+                : 'border-line text-muted hover:border-line-strong hover:text-text',
+            )}
+          >
+            {option ? TRADING_METHOD_LABELS[option] : 'Regular and options'}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

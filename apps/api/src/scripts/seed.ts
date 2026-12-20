@@ -49,6 +49,13 @@ const INSTRUMENTS = [
     brokerageModel: 'PERCENT' as const,
     brokerageRoundTripPct: '0.07',
     financialConfigVersion: 1,
+    // Options beside regular trading. Premiums use the same decimals; options charges and margin are not set, so
+    // their returns show as not configured until an administrator enters them.
+    optionsEnabled: true,
+    optionLabels: 'CALL_PUT',
+    optionPricePrecision: 2,
+    optionTickSize: '0.01',
+    optionPointSize: '1',
   },
 ];
 

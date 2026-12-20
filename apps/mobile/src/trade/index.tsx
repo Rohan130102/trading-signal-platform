@@ -18,6 +18,7 @@ import {
   type TradeStatus,
   type TradeSummary,
   formatRoi,
+  tradeKindLabel,
   tradeName,
 } from '@signaldesk/domain';
 import { useRouter } from 'expo-router';
@@ -483,7 +484,7 @@ export function TradeCard({ trade, href }: { trade: TradeSummary; href: string }
     <Pressable
       testID={`trade-${trade.ref}`}
       accessibilityRole="button"
-      accessibilityLabel={`${trade.direction} ${tradeName(trade)}, ${STATUS_LABELS[trade.status]}, reference ${trade.ref}`}
+      accessibilityLabel={`${tradeKindLabel(trade)}, ${tradeName(trade)}, ${STATUS_LABELS[trade.status]}, reference ${trade.ref}`}
       onPress={() => router.push(href)}
       style={({ pressed }) => [
         styles.card,
