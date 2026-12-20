@@ -35,7 +35,12 @@ import {
   type DecimalString,
   type FinancialTerms,
   type TradeReturns,
-  isOptionType,
+  isOptionsSpec,
+  hasDefaultLevels,
+  specForMethod,
+  supportedMethods,
+  TRADING_METHOD_LABELS,
+  type TradingMethod,
   type OptionContract,
   optionInstrumentLabel,
   optionSignalAlert,
@@ -49,7 +54,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { TemplatesService } from '../templates/templates.service.js';
 import { EventStore } from './event-store.js';
-import { financialTermsAt, instrumentToSpec, toClosureRecord, toTradeState } from './mappers.js';
+import { financialTermsAt, instrumentSetups, toClosureRecord, toTradeState } from './mappers.js';
 
 type PublishInput = z.infer<typeof publishSignalSchema>;
 
@@ -92,26 +97,48 @@ export class TradesService {
     return instrument;
   }
 
-  /** An options instrument needs a contract (expiry, strike, CE or PE); any other instrument must not have one. */
+  /**
+   * The settings a trade of the requested method uses. The method is checked here, whatever the app did: an instrument
+   * takes only the methods switched on for it. Apps from before trading methods send none: a contract means options.
+   */
+  private specFor(instrument: Prisma.InstrumentGetPayload<object>, fields: SignalFields) {
+    const setups = instrumentSetups(instrument);
+    const offered = supportedMethods(setups);
+    const method: TradingMethod =
+      fields.tradingMethod ??
+      (fields.option || (offered.length === 1 && offered[0] === 'OPTIONS') ? 'OPTIONS' : 'REGULAR');
+    const spec = specForMethod(setups, method);
+    if (!spec) {
+      const label = TRADING_METHOD_LABELS[method].toLowerCase();
+      throw new AppError(422, 'METHOD_NOT_SUPPORTED', `${instrument.symbol} is not set up for ${label} trading.`, {
+        issues: [
+          { field: 'tradingMethod', code: 'NOT_SUPPORTED', message: `${instrument.symbol} has no ${label} trading.` },
+        ],
+      });
+    }
+    return { method, spec };
+  }
+
+  /** An options trade needs a contract (expiry, strike, call or put); a regular trade must not have one. */
   private async checkOptionContract(
     spec: InstrumentSpec,
     option: OptionContract | null | undefined,
   ): Promise<OptionContract | null> {
-    if (!isOptionType(spec.assetClass)) {
+    if (!isOptionsSpec(spec)) {
       if (option) {
-        throw new AppError(422, 'VALIDATION', `${spec.symbol} is not an options instrument, so it takes no contract.`, {
-          issues: [{ field: 'option', code: 'NOT_APPLICABLE', message: 'Only options instruments take a contract.' }],
+        throw new AppError(422, 'VALIDATION', 'A regular trade takes no option contract.', {
+          issues: [{ field: 'option', code: 'NOT_APPLICABLE', message: 'Only options trades take a contract.' }],
         });
       }
       return null;
     }
     if (!option) {
-      throw new AppError(422, 'VALIDATION', 'Choose the expiry, the strike, and CE or PE.', {
-        issues: [{ field: 'option', code: 'REQUIRED', message: 'Choose the expiry, the strike, and CE or PE.' }],
+      throw new AppError(422, 'VALIDATION', 'Choose the expiry, the strike, and call or put.', {
+        issues: [{ field: 'option', code: 'REQUIRED', message: 'Choose the expiry, the strike, and call or put.' }],
       });
     }
     const issues = validateOptionContract(option, {
-      pricePrecision: spec.pricePrecision,
+      pricePrecision: spec.strikePrecision ?? spec.pricePrecision,
       timezone: await this.settings.timezone(),
     });
     if (issues.length > 0) throw new AppError(422, 'VALIDATION', issues[0]?.message ?? 'Invalid contract', { issues });
@@ -121,7 +148,7 @@ export class TradesService {
   /** Server-side recalculation of everything the composer shows, used for its authoritative preview. */
   async validateSignal(fields: SignalFields) {
     const instrument = await this.loadInstrument(fields.instrumentId);
-    const spec = instrumentToSpec(instrument);
+    const { method, spec } = this.specFor(instrument, fields);
     const option = await this.checkOptionContract(spec, fields.option);
     const { entry, targets, stopLoss } = normalizeFields(fields);
     // An upcoming range trade has only its entry zone; its levels are checked when it is activated.
@@ -132,7 +159,7 @@ export class TradesService {
           )
         : validateSignalLevels({ spec, direction: fields.direction, entry, targets, stopLoss });
     if (issues.length > 0) throw new AppError(422, 'VALIDATION', issues[0]?.message ?? 'Invalid signal', { issues });
-    return { spec, entry, targets, stopLoss, instrument, option };
+    return { spec, entry, targets, stopLoss, instrument, option, method };
   }
 
   private async findLikelyDuplicate(
@@ -144,14 +171,15 @@ export class TradesService {
       where: {
         instrumentId: fields.instrumentId,
         direction: fields.direction,
-        // Two strikes or expiries of one underlying are different contracts, never duplicates.
+        // Two strikes or expiries of one underlying are different contracts, never duplicates, and a regular trade
+        // never duplicates an options trade on the same underlying.
         ...(option
           ? {
               optionExpiry: new Date(`${option.expiry}T00:00:00.000Z`),
               optionStrike: option.strike,
               optionRight: option.right,
             }
-          : {}),
+          : { optionRight: null }),
         entryLow: entry.low,
         entryHigh: entry.high,
         status: { in: ['PUBLISHED', 'ACTIVE', 'PARTIALLY_CLOSED'] },
@@ -179,7 +207,7 @@ export class TradesService {
     const replay = await this.replayedTradeId(input.idempotencyKey);
     if (replay) return { tradeId: replay, replayed: true };
 
-    const { spec, entry, targets, stopLoss, instrument, option } = await this.validateSignal(input);
+    const { spec, entry, targets, stopLoss, instrument, option, method } = await this.validateSignal(input);
     if (!input.confirmDuplicate) {
       const duplicate = await this.findLikelyDuplicate(input, entry, option);
       if (duplicate) {
@@ -221,10 +249,11 @@ export class TradesService {
       throw new AppError(422, 'VALIDATION', 'The entry window must end in the future.');
     }
     const entryExpiresAt = resolveEntryExpiry(input.entryExpiresAt, platform.entryExpiryMinutesDefault, active, now);
-    const defaults = calculateLevels({ spec, direction: input.direction, entry });
+    const defaults = hasDefaultLevels(spec) ? calculateLevels({ spec, direction: input.direction, entry }) : null;
     const usedDefaultLevels = upcoming
       ? null
-      : defaults.stopLoss === stopLoss &&
+      : defaults !== null &&
+        defaults.stopLoss === stopLoss &&
         targets.length === defaultTargetPoints(spec).length &&
         defaults.targets.every((t, i) => t === targets[i]);
 
@@ -273,7 +302,7 @@ export class TradesService {
           optionStrike: option?.strike ?? null,
           optionRight: option?.right ?? null,
           // Copied now and never changed (database trigger), so editing the instrument later leaves this trade alone.
-          financialTerms: financialTermsOrNull(financialTermsAt(instrument, now)),
+          financialTerms: financialTermsOrNull(financialTermsAt(instrument, now, method)),
         };
         let id: string;
         if (input.draftId) {
@@ -317,6 +346,7 @@ export class TradesService {
                 direction: input.direction,
                 symbol: spec.symbol,
                 option,
+                labels: spec.optionLabels,
                 entry: context.entry as string,
                 stop: context.stop ?? null,
                 targets: targets.map((t) => moneyLabel(spec, t)),
@@ -324,7 +354,9 @@ export class TradesService {
               })
             : this.templates.render(template, {
                 ...context,
-                ...(option ? { instrument: optionInstrumentLabel(spec.symbol, option) } : {}),
+                ...(option
+                  ? { instrument: optionInstrumentLabel(spec.symbol, option, undefined, spec.optionLabels) }
+                  : {}),
               });
         await this.events.append(tx, {
           tradeId: id,
@@ -349,7 +381,7 @@ export class TradesService {
             priority: input.priority,
             tradeType: input.tradeType,
             ...tradeMarks(input),
-            ...(option ? { option } : {}),
+            ...(option ? { option: spec.optionLabels ? { ...option, labels: spec.optionLabels } : option } : {}),
             comment: input.commentary || null,
             after: {
               status: 'PUBLISHED',

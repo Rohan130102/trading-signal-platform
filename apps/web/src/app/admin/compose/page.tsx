@@ -34,10 +34,21 @@ import {
   type TargetSource,
   type TradeCategory,
   withDefaultTargets,
-  isOptionType,
-  OPTION_RIGHT_LABELS,
+  type InstrumentRow,
+  type OptionLabels,
   type OptionRight,
+  OPTION_STRATEGIES,
+  contractPreview,
+  firstIncompleteField,
+  incompleteFieldMessage,
+  formatExpiry,
+  hasDefaultLevels,
   optionStrategyLabel,
+  rightCode,
+  specForMethod,
+  supportedMethods,
+  TRADING_METHOD_LABELS,
+  type TradingMethod,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
@@ -83,9 +94,8 @@ import {
   Textarea,
 } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
+import { useMediaQuery } from '@/lib/media';
 import { formatDateTime, formatRelative } from '@/lib/format';
-
-type InstrumentRow = InstrumentSpec & { id: string; active: boolean; sortOrder: number };
 
 interface TemplateRow {
   id: string;
@@ -133,13 +143,54 @@ interface FormState {
   sources: TargetSource[];
   /** Publishing a tested trial for real: the new live trade records where it came from. */
   basedOn: { id: string; ref: string } | null;
-  /** Options instruments only: the contract. Buying or selling is the direction, chosen separately. */
+  /** Regular or options, among the methods the instrument supports. Chosen automatically when there is one. */
+  method: TradingMethod;
+  /** Options only: the contract. Call or put is chosen with the side (Buy Call...), stored apart from it. */
   option: { expiry: string; strike: string; right: OptionRight | null };
+  /** The prices typed for the other method, kept so switching back restores them and never mixes them. */
+  stash: Partial<Record<TradingMethod, PriceDraft>>;
+}
+
+/** The prices of one trading method. A premium is never read as a price of the underlying, or the other way. */
+type PriceDraft = Pick<
+  FormState,
+  'entryType' | 'entryLow' | 'entryHigh' | 'custom' | 'targets' | 'stopLoss' | 'levelsLater' | 'offsets' | 'sources'
+>;
+
+const NO_PRICES: PriceDraft = {
+  entryType: 'SINGLE',
+  entryLow: '',
+  entryHigh: '',
+  custom: false,
+  targets: ['', '', ''],
+  stopLoss: '',
+  levelsLater: false,
+  offsets: [null, null, null],
+  sources: [null, null, null],
+};
+
+function pricesOf(f: FormState): PriceDraft {
+  const { entryType, entryLow, entryHigh, custom, targets, stopLoss, levelsLater, offsets, sources } = f;
+  return { entryType, entryLow, entryHigh, custom, targets, stopLoss, levelsLater, offsets, sources };
+}
+
+/** Switches the method: this method's prices are put aside and the other's come back (empty the first time). */
+function switchMethod(f: FormState, method: TradingMethod): FormState {
+  if (f.method === method) return f;
+  return { ...f, ...(f.stash[method] ?? NO_PRICES), method, stash: { ...f.stash, [f.method]: pricesOf(f) } };
 }
 
 const NO_OPTION: FormState['option'] = { expiry: '', strike: '', right: null };
 
+/** Today in this browser, the earliest expiry the date picker offers. The server checks it in the desk's time zone. */
+function localToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 const EMPTY: FormState = {
+  method: 'REGULAR',
+  stash: {},
   option: NO_OPTION,
   instrumentId: '',
   direction: null,
@@ -191,6 +242,66 @@ function writeStorage(store: 'local' | 'session', key: string, value: unknown): 
   }
 }
 
+/** Buy Call, Buy Put, Sell Call, Sell Put: the side and call or put in one choice, kept apart when stored. */
+function StrategyGrid({
+  direction,
+  right,
+  labels,
+  error,
+  onChange,
+  containerRef,
+}: {
+  direction: Direction | null;
+  right: OptionRight | null;
+  labels: OptionLabels | undefined;
+  error?: string;
+  onChange: (direction: Direction, right: OptionRight) => void;
+  containerRef: (el: HTMLElement | null) => void;
+}) {
+  return (
+    <fieldset ref={containerRef} data-testid="option-strategy">
+      <legend className="mb-1.5 text-[13px] font-medium text-muted">Strategy</legend>
+      <div className="grid grid-cols-2 gap-2">
+        {OPTION_STRATEGIES.map((s) => {
+          const on = s.direction === direction && s.right === right;
+          const buy = s.direction === 'BUY';
+          return (
+            <label
+              key={`${s.direction}-${s.right}`}
+              className={clsx(
+                'relative flex h-12 cursor-pointer select-none items-center justify-center gap-1.5 rounded-lg border text-[15px] transition-colors has-focus-visible:outline-2 has-focus-visible:outline-text',
+                on
+                  ? buy
+                    ? 'border-buy bg-buy-soft font-bold text-buy'
+                    : 'border-sell bg-sell-soft font-bold text-sell'
+                  : 'border-line font-medium text-muted hover:border-line-strong hover:text-text',
+              )}
+            >
+              <input
+                type="radio"
+                name="option-strategy"
+                className="sr-only"
+                checked={on}
+                onChange={() => onChange(s.direction, s.right)}
+              />
+              {buy ? (
+                <ArrowUpRight className="size-4" aria-hidden />
+              ) : (
+                <ArrowDownRight className="size-4" aria-hidden />
+              )}
+              {optionStrategyLabel(s.direction, s.right)}
+              {labels === 'CE_PE' && (
+                <span className="text-xs font-normal opacity-80">{rightCode(s.right, labels)}</span>
+              )}
+            </label>
+          );
+        })}
+      </div>
+      {error && <p className="mt-1.5 text-[13px] text-stop">{error}</p>}
+    </fieldset>
+  );
+}
+
 function Composer() {
   const router = useRouter();
   const params = useSearchParams();
@@ -225,7 +336,19 @@ function Composer() {
   /** Chosen before publishing; uploaded straight after it, never before. */
   const [shots, setShots] = useState<{ id: string; file: File; previewUrl: string; caption: string }[]>([]);
   const hydrated = useRef(false);
-  const entryInput = useRef<HTMLInputElement>(null);
+  /** The form's fields by name, to put the cursor on the first one still to fill in. */
+  const fieldRefs = useRef<Record<string, HTMLElement | null>>({});
+  const bind = useCallback(
+    (name: string) => (el: HTMLElement | null) => {
+      fieldRefs.current[name] = el;
+    },
+    [],
+  );
+  /** Set by keyboard actions only: a tap or click never moves the cursor (or opens the phone keyboard). */
+  const focusNext = useRef(false);
+  /** After a Review press with something missing: what is missing, said once beside the button. */
+  const [blocker, setBlocker] = useState<string | null>(null);
+  const [attempted, setAttempted] = useState(false);
 
   const active = useMemo(() => (instruments.data?.instruments ?? []).filter((i) => i.active), [instruments.data]);
   const ordered = useMemo(
@@ -238,8 +361,42 @@ function Composer() {
       }),
     [active, recent],
   );
-  const spec = active.find((i) => i.id === form.instrumentId);
+  const instrument = active.find((i) => i.id === form.instrumentId);
+  const methods = useMemo(() => (instrument ? supportedMethods(instrument) : []), [instrument]);
+  const spec: InstrumentSpec | undefined = useMemo(
+    () => (instrument ? (specForMethod(instrument, form.method) ?? undefined) : undefined),
+    [instrument, form.method],
+  );
+  const isOptions = form.method === 'OPTIONS' && spec !== undefined;
   const computed = useMemo(() => composeSignal(form, spec), [form, spec]);
+
+  // The method follows the instrument: one it does not support is switched for one it does.
+  useEffect(() => {
+    if (methods.length > 0 && !methods.includes(form.method)) {
+      setForm((f) => switchMethod(f, methods[0] as TradingMethod));
+    }
+  }, [form.method, methods]);
+  // Without default distances (options usually), levels are typed by hand.
+  useEffect(() => {
+    if (spec && !hasDefaultLevels(spec) && !form.custom) setForm((f) => ({ ...f, custom: true }));
+  }, [spec, form.custom]);
+
+  const focusField = useCallback((name: string | null) => {
+    if (!name) return;
+    const el = fieldRefs.current[name];
+    if (!el) return;
+    const target = el.matches('input, select, textarea, button')
+      ? el
+      : el.querySelector<HTMLElement>('input:checked, input:not([disabled]), button:not([disabled])');
+    target?.focus();
+  }, []);
+  // A keyboard action asked for the next field: put the cursor there once the form has updated.
+  useEffect(() => {
+    if (!focusNext.current) return;
+    focusNext.current = false;
+    focusField(firstIncompleteField(form, spec, computed));
+  }, [form, spec, computed, focusField]);
+  useEffect(() => setBlocker(null), [form]);
 
   // Restore work in progress: a refresh or an accidental navigation must not lose a signal.
   useEffect(() => {
@@ -253,9 +410,11 @@ function Composer() {
     const reuse = active.find((i) => i.symbol === params.get('symbol'));
     if (reuse) {
       const direction = params.get('direction');
+      const method = params.get('method') === 'OPTIONS' ? 'OPTIONS' : 'REGULAR';
       setForm((f) => ({
         ...f,
         instrumentId: reuse.id,
+        method,
         direction: direction === 'BUY' || direction === 'SELL' ? direction : null,
       }));
       return;
@@ -320,6 +479,7 @@ function Composer() {
       sources: upcoming ? [null, null, null] : ['typed', 'typed', 'typed'],
       priority: t.priority,
       category: t.category,
+      method: t.option ? 'OPTIONS' : 'REGULAR',
       option: t.option ? { expiry: t.option.expiry, strike: t.option.strike, right: t.option.right } : NO_OPTION,
       commentary: t.commentary ?? '',
       basedOn: { id: t.id, ref: t.ref },
@@ -398,6 +558,7 @@ function Composer() {
         priority: d.priority ?? 'NORMAL',
         templateId: d.templateId ?? '',
         commentary: d.commentary ?? '',
+        method: d.tradingMethod ?? (d.option ? 'OPTIONS' : 'REGULAR'),
         option: d.option
           ? { expiry: d.option.expiry ?? '', strike: d.option.strike ?? '', right: d.option.right ?? null }
           : NO_OPTION,
@@ -423,6 +584,7 @@ function Composer() {
   const fields = useMemo(
     () => ({
       instrumentId: form.instrumentId,
+      tradingMethod: form.method,
       direction: form.direction as Direction,
       tradeType: form.tradeType,
       entryType: form.entryType,
@@ -492,6 +654,7 @@ function Composer() {
     mutationFn: async () => {
       const body: DraftInput = {
         instrumentId: form.instrumentId || null,
+        tradingMethod: form.method,
         direction: form.direction,
         tradeType: form.tradeType,
         entryType: form.entryType,
@@ -499,7 +662,7 @@ function Composer() {
         entryHigh: form.entryHigh.trim() || null,
         targets: form.custom ? form.targets.map((t) => t.trim()).filter(Boolean) : [],
         stopLoss: form.custom ? form.stopLoss.trim() || null : null,
-        option: isOptionType(spec?.assetClass)
+        option: isOptions
           ? {
               expiry: form.option.expiry || null,
               strike: form.option.strike.trim() || null,
@@ -540,10 +703,27 @@ function Composer() {
     setShots([]);
     publish.reset();
     setCycle((c) => c + 1);
-    setForm((f) => ({ ...EMPTY, instrumentId: f.instrumentId }));
+    setAttempted(false);
+    setForm((f) => ({ ...EMPTY, instrumentId: f.instrumentId, method: f.method }));
     router.replace('/admin/compose');
-    setTimeout(() => entryInput.current?.focus(), 0);
+    focusNext.current = true;
   }, [publish, router]);
+
+  /** Another instrument: its own contract (a strike belongs to one underlying), and a method it supports. */
+  const chooseInstrument = useCallback(
+    (id: string) => {
+      setForm((f) => {
+        if (f.instrumentId === id) return f;
+        const next = { ...f, instrumentId: id, option: { ...NO_OPTION, right: f.option.right }, stash: {} };
+        const chosen = active.find((i) => i.id === id);
+        const offered = chosen ? supportedMethods(chosen) : [];
+        return offered.length > 0 && !offered.includes(f.method)
+          ? switchMethod(next, offered[0] as TradingMethod)
+          : next;
+      });
+    },
+    [active],
+  );
 
   // Single-key shortcuts for the fastest path. Never while typing in a field or with a dialog open.
   useEffect(() => {
@@ -562,25 +742,22 @@ function Composer() {
       }
       if (reviewOpen || typing) return;
       const key = event.key.toLowerCase();
-      if (key === 'b') {
+      if (key === 'b' || key === 's') {
         event.preventDefault();
-        set('direction', 'BUY');
-        entryInput.current?.focus();
-      } else if (key === 's') {
-        event.preventDefault();
-        set('direction', 'SELL');
-        entryInput.current?.focus();
+        set('direction', key === 'b' ? 'BUY' : 'SELL');
+        // Then on to the next field still to fill in: call or put first for options, never past the contract.
+        focusNext.current = true;
       } else if (/^[1-9]$/.test(key)) {
         const chosen = ordered[Number(key) - 1];
         if (chosen) {
           event.preventDefault();
-          set('instrumentId', chosen.id);
+          chooseInstrument(chosen.id);
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [ordered, published, reset, reviewOpen, set]);
+  }, [chooseInstrument, ordered, published, reset, reviewOpen, set]);
 
   /**
    * Automatic levels from the instrument's distances, or prices typed by hand. Switching to manual starts from the
@@ -607,10 +784,68 @@ function Composer() {
     }
   };
 
+  /**
+   * Review, or the first thing still missing: the cursor goes to it, in the order of the form, with one short line
+   * saying what it needs. Enter in any field does the same, so the keyboard walks the form in order.
+   */
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (canReview) setReviewOpen(true);
+    if (canReview) {
+      setReviewOpen(true);
+      return;
+    }
+    setAttempted(true);
+    const field = firstIncompleteField(form, spec, computed);
+    setBlocker(incompleteFieldMessage(field, spec, computed));
+    // The message is set after the form change that clears it, so it stays until the next edit.
+    queueMicrotask(() => focusField(field));
   };
+
+  // Review and Save draft. On a phone or tablet they float at the bottom of the form; on a desktop they sit under the
+  // preview, beside the form rather than over it, so they never cover a control.
+  const wide = useMediaQuery('(min-width: 1024px)', false);
+  const actions = (
+    <>
+      {blocker && (
+        <p role="alert" className="-mb-2 text-[13px] font-medium text-stop" data-testid="composer-blocker">
+          {blocker}
+        </p>
+      )}
+      <div
+        data-sticky-actions={wide ? undefined : true}
+        className={clsx(
+          'flex gap-2',
+          wide ? 'flex-col' : 'sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom)+8px)] z-20 items-center',
+        )}
+      >
+        <Button
+          type="submit"
+          form="compose-form"
+          variant="primary"
+          size="lg"
+          disabled={!spec}
+          className={clsx('whitespace-normal!', wide ? 'w-full' : 'flex-1 shadow-float')}
+        >
+          <span>
+            Review<span className={clsx(trial && 'max-sm:sr-only')}> and publish</span>
+            {trial && ' trial'}
+          </span>
+          <span className="max-md:hidden">
+            <Kbd>Enter</Kbd>
+          </span>
+        </Button>
+        <Button
+          size="lg"
+          className={clsx(!wide && 'shadow-float')}
+          loading={saveDraft.isPending}
+          onClick={() => saveDraft.mutate()}
+          disabled={!form.instrumentId}
+        >
+          Save<span className="max-[359px]:sr-only"> draft</span>
+        </Button>
+      </div>
+    </>
+  );
 
   const signalTemplates = (templates.data?.templates ?? []).filter(
     (t) => t.active && isTemplateForDirection(t.kind, form.direction),
@@ -667,8 +902,8 @@ function Composer() {
     publish.error instanceof ApiError && publish.error.code === 'DUPLICATE_SIGNAL' ? publish.error : null;
   const fieldError = (field: string) => {
     const issue = computed.issues.find((i) => i.field === field);
-    // An option field not filled in yet is not an error: the hint under the contract says what is still needed.
-    if (issue && field.startsWith('option.') && issue.code === 'REQUIRED') return undefined;
+    // A field not filled in yet is not an error until Review is pressed.
+    if (issue?.code === 'REQUIRED' && !attempted) return undefined;
     return issue?.message;
   };
   // A bad entry makes every calculated level wrong too. Only the cause is worth showing.
@@ -677,6 +912,7 @@ function Composer() {
     ? []
     : computed.issues.filter(
         (i) =>
+          i.code !== 'REQUIRED' &&
           !i.field.startsWith('option.') &&
           !(form.custom && (i.field === 'stopLoss' || i.field.startsWith('targets.'))),
       );
@@ -706,8 +942,9 @@ function Composer() {
                   draftRef?.id === d.id ? 'font-semibold text-text' : 'text-muted',
                 )}
               >
-                {d.draft.direction ?? 'Untitled'} {active.find((i) => i.id === d.draft.instrumentId)?.symbol ?? ''}{' '}
-                {d.draft.entryLow ?? ''} · {formatRelative(d.updatedAt)}
+                {d.draft.direction ?? 'Untitled'} {active.find((i) => i.id === d.draft.instrumentId)?.symbol ?? ''}
+                {d.draft.tradingMethod === 'OPTIONS' || d.draft.option ? ' options' : ''} {d.draft.entryLow ?? ''} ·{' '}
+                {formatRelative(d.updatedAt)}
               </button>
               <button
                 type="button"
@@ -736,7 +973,7 @@ function Composer() {
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
-        <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+        <form id="compose-form" onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <Destination
             value={fields.publishMode}
             locked={Boolean(form.basedOn)}
@@ -744,7 +981,7 @@ function Composer() {
           />
 
           <Card className="flex flex-col gap-4 p-4 sm:p-5">
-            <fieldset>
+            <fieldset ref={bind('instrument')}>
               <legend className="mb-1.5 text-[13px] font-medium text-muted">Instrument</legend>
               <div className="flex flex-wrap gap-2">
                 {ordered.map((i, n) => {
@@ -764,7 +1001,7 @@ function Composer() {
                         name="instrument"
                         className="sr-only"
                         checked={on}
-                        onChange={() => set('instrumentId', i.id)}
+                        onChange={() => chooseInstrument(i.id)}
                       />
                       {i.symbol}
                       {n < 9 && (
@@ -778,60 +1015,93 @@ function Composer() {
               </div>
             </fieldset>
 
-            <Segmented
-              label="Direction"
-              size="lg"
-              value={form.direction}
-              onChange={(v) => {
-                set('direction', v);
-                entryInput.current?.focus();
-              }}
-              options={[
-                {
-                  value: 'BUY',
-                  label: (
-                    <>
-                      <ArrowUpRight className="size-5" aria-hidden /> BUY
-                      <span className="max-[359px]:sr-only"> / long</span>{' '}
-                      <span className="max-md:hidden">
-                        <Kbd>B</Kbd>
-                      </span>
-                    </>
-                  ),
-                  activeClassName: 'bg-buy-soft text-buy font-bold',
-                },
-                {
-                  value: 'SELL',
-                  label: (
-                    <>
-                      <ArrowDownRight className="size-5" aria-hidden /> SELL
-                      <span className="max-[359px]:sr-only"> / short</span>{' '}
-                      <span className="max-md:hidden">
-                        <Kbd>S</Kbd>
-                      </span>
-                    </>
-                  ),
-                  activeClassName: 'bg-sell-soft text-sell font-bold',
-                },
-              ]}
-            />
+            {methods.length > 1 ? (
+              <div>
+                <span className="mb-1.5 block text-[13px] font-medium text-muted">Trading method</span>
+                <div ref={bind('method')} data-testid="trading-method">
+                  <Segmented<TradingMethod>
+                    label="Trading method"
+                    value={form.method}
+                    onChange={(m) => setForm((f) => switchMethod(f, m))}
+                    options={methods.map((m) => ({ value: m, label: TRADING_METHOD_LABELS[m] }))}
+                  />
+                </div>
+              </div>
+            ) : (
+              isOptions && (
+                <p className="text-[13px] text-muted" data-testid="trading-method">
+                  {instrument?.symbol} is traded as <span className="font-semibold text-text">options</span>.
+                </p>
+              )
+            )}
 
-            {isOptionType(spec?.assetClass) && (
+            {isOptions ? (
+              <StrategyGrid
+                containerRef={bind('direction')}
+                direction={form.direction}
+                right={form.option.right}
+                labels={spec?.optionLabels}
+                error={attempted ? fieldError('option.right') : undefined}
+                onChange={(direction, right) => setForm((f) => ({ ...f, direction, option: { ...f.option, right } }))}
+              />
+            ) : (
+              <div ref={bind('direction')}>
+                <Segmented
+                  label="Direction"
+                  size="lg"
+                  value={form.direction}
+                  // Choosing never moves the cursor: on a phone that opened the keyboard and skipped fields.
+                  onChange={(v) => set('direction', v)}
+                  options={[
+                    {
+                      value: 'BUY',
+                      label: (
+                        <>
+                          <ArrowUpRight className="size-5" aria-hidden /> BUY
+                          <span className="max-[359px]:sr-only"> / long</span>{' '}
+                          <span className="max-md:hidden">
+                            <Kbd>B</Kbd>
+                          </span>
+                        </>
+                      ),
+                      activeClassName: 'bg-buy-soft text-buy font-bold',
+                    },
+                    {
+                      value: 'SELL',
+                      label: (
+                        <>
+                          <ArrowDownRight className="size-5" aria-hidden /> SELL
+                          <span className="max-[359px]:sr-only"> / short</span>{' '}
+                          <span className="max-md:hidden">
+                            <Kbd>S</Kbd>
+                          </span>
+                        </>
+                      ),
+                      activeClassName: 'bg-sell-soft text-sell font-bold',
+                    },
+                  ]}
+                />
+              </div>
+            )}
+
+            {isOptions && spec && (
               <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3" data-testid="option-contract">
                 <legend className="px-1 text-[13px] font-medium text-muted">
-                  Option contract
+                  Contract
                   {form.direction && form.option.right && (
                     <span className="ml-2 font-semibold text-text">
                       {optionStrategyLabel(form.direction, form.option.right)}
                     </span>
                   )}
                 </legend>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3 min-[420px]:grid-cols-2">
                   <Field label="Expiry" error={fieldError('option.expiry')}>
                     {(c) => (
                       <Input
                         {...c}
+                        ref={bind('option.expiry')}
                         type="date"
+                        min={localToday()}
                         className="num h-11"
                         value={form.option.expiry}
                         onChange={(e) => set('option', { ...form.option, expiry: e.target.value })}
@@ -842,32 +1112,55 @@ function Composer() {
                     {(c) => (
                       <Input
                         {...c}
+                        ref={bind('option.strike')}
                         className="num h-11 font-semibold"
                         inputMode="decimal"
                         autoComplete="off"
-                        placeholder="e.g. 24500"
+                        enterKeyHint="next"
                         value={form.option.strike}
                         onChange={(e) => set('option', { ...form.option, strike: e.target.value })}
                       />
                     )}
                   </Field>
                 </div>
-                <Segmented
-                  label="Call or put"
-                  value={form.option.right}
-                  onChange={(v) => set('option', { ...form.option, right: v })}
-                  options={(['CE', 'PE'] as const).map((r) => ({
-                    value: r,
-                    label: `${r} · ${OPTION_RIGHT_LABELS[r]}`,
-                  }))}
-                />
-                {computed.issues.some((i) => i.field.startsWith('option.') && i.code === 'REQUIRED') && (
-                  <p className="text-xs text-muted" data-testid="option-missing">
-                    To continue, choose the expiry, the strike, and CE or PE.
-                  </p>
+                {(instrument?.optionExpiries.length ?? 0) > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5" data-testid="used-expiries">
+                    <span className="text-xs text-subtle">Used before:</span>
+                    {instrument?.optionExpiries.map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => set('option', { ...form.option, expiry: d })}
+                        className={clsx(
+                          'num rounded-md border px-2 py-1 text-xs max-md:min-h-9',
+                          form.option.expiry === d ? 'border-text font-semibold text-text' : 'border-line text-muted',
+                        )}
+                      >
+                        {formatExpiry(d)}
+                      </button>
+                    ))}
+                  </div>
                 )}
+                {(() => {
+                  const line = contractPreview({
+                    symbol: spec.symbol,
+                    direction: form.direction,
+                    right: form.option.right,
+                    expiry: form.option.expiry,
+                    strike: form.option.strike,
+                    labels: spec.optionLabels,
+                  });
+                  return line ? (
+                    <p
+                      className="num rounded-md bg-bg px-2.5 py-2 text-sm font-semibold"
+                      data-testid="contract-preview"
+                    >
+                      {line}
+                    </p>
+                  ) : null;
+                })()}
                 <p className="text-xs text-subtle">
-                  Prices below are premiums. Buy or sell is the side taken on this contract.
+                  Prices below are premiums, in {spec.quoteCurrency}.{spec.exchange ? ` Venue: ${spec.exchange}.` : ''}
                 </p>
               </fieldset>
             )}
@@ -896,18 +1189,32 @@ function Composer() {
               </div>
               <div className={clsx('grid gap-3', form.entryType === 'RANGE' && 'grid-cols-2')}>
                 <Field
-                  label={form.entryType === 'RANGE' ? 'Lower price' : 'Entry price'}
+                  label={
+                    form.entryType === 'RANGE'
+                      ? isOptions
+                        ? 'Lower premium'
+                        : 'Lower price'
+                      : isOptions
+                        ? 'Entry premium'
+                        : 'Entry price'
+                  }
                   error={fieldError('entryLow')}
                 >
                   {(c) => (
                     <Input
                       {...c}
-                      ref={entryInput}
-                      autoFocus
+                      ref={bind('entryLow')}
+                      enterKeyHint="next"
                       className="num h-12 text-lg font-semibold"
                       inputMode="decimal"
                       autoComplete="off"
-                      placeholder={spec ? `e.g. ${Number(1).toFixed(spec.pricePrecision).replace('1', '3300')}` : ''}
+                      placeholder={
+                        spec
+                          ? isOptions
+                            ? Number(0).toFixed(spec.pricePrecision)
+                            : `e.g. ${Number(1).toFixed(spec.pricePrecision).replace('1', '3300')}`
+                          : ''
+                      }
                       value={form.entryLow}
                       onChange={(e) => setEntry(e.target.value)}
                       onBlur={settleEntry}
@@ -915,10 +1222,12 @@ function Composer() {
                   )}
                 </Field>
                 {form.entryType === 'RANGE' && (
-                  <Field label="Upper price" error={fieldError('entryHigh')}>
+                  <Field label={isOptions ? 'Upper premium' : 'Upper price'} error={fieldError('entryHigh')}>
                     {(c) => (
                       <Input
                         {...c}
+                        ref={bind('entryHigh')}
+                        enterKeyHint="next"
                         className="num h-12 text-lg font-semibold"
                         inputMode="decimal"
                         autoComplete="off"
@@ -934,7 +1243,7 @@ function Composer() {
 
           <Card>
             <CardHeader
-              title="Stop-loss and targets"
+              title={isOptions ? 'Stop-loss and targets (premium)' : 'Stop-loss and targets'}
               description={
                 computed.upcoming
                   ? 'Set when you activate the trade.'
@@ -942,12 +1251,12 @@ function Composer() {
                     ? form.sources.includes('default')
                       ? 'Your own prices. Targets start at the default distances from the entry; change any of them.'
                       : 'Your own prices. Targets keep their distance from the entry when it changes.'
-                    : spec
+                    : spec && spec.defaultStopPoints !== null && spec.defaultTargetPoints !== null
                       ? `${formatPoints(spec.defaultStopPoints)} pts stop, ${formatPoints(spec.defaultTargetPoints)} pts target. 1 pt = ${spec.pointSize} ${spec.quoteCurrency} on ${spec.symbol}.`
                       : undefined
               }
               action={
-                computed.upcoming ? undefined : (
+                computed.upcoming || (spec && !hasDefaultLevels(spec)) ? undefined : (
                   <Segmented<'AUTO' | 'MANUAL'>
                     label="Levels"
                     value={form.custom ? 'MANUAL' : 'AUTO'}
@@ -988,6 +1297,8 @@ function Composer() {
                     {(c) => (
                       <Input
                         {...c}
+                        ref={bind('stopLoss')}
+                        enterKeyHint="next"
                         className="num font-semibold text-stop"
                         inputMode="decimal"
                         autoComplete="off"
@@ -1001,6 +1312,8 @@ function Composer() {
                       {(c) => (
                         <Input
                           {...c}
+                          ref={bind(`targets.${i}`)}
+                          enterKeyHint="next"
                           className="num"
                           inputMode="decimal"
                           autoComplete="off"
@@ -1205,35 +1518,7 @@ function Composer() {
             </div>
           </Card>
 
-          <div
-            data-sticky-actions
-            className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom)+8px)] z-20 flex items-center gap-2 lg:bottom-3"
-          >
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              disabled={!canReview}
-              className="flex-1 whitespace-normal! shadow-float"
-            >
-              <span>
-                Review<span className={clsx(trial && 'max-sm:sr-only')}> and publish</span>
-                {trial && ' trial'}
-              </span>
-              <span className="max-md:hidden">
-                <Kbd>Enter</Kbd>
-              </span>
-            </Button>
-            <Button
-              size="lg"
-              className="shadow-float"
-              loading={saveDraft.isPending}
-              onClick={() => saveDraft.mutate()}
-              disabled={!form.instrumentId}
-            >
-              Save<span className="max-[359px]:sr-only"> draft</span>
-            </Button>
-          </div>
+          {!wide && actions}
         </form>
 
         <aside className="flex flex-col gap-4 lg:sticky lg:top-7 lg:self-start" aria-label="Preview">
@@ -1246,6 +1531,7 @@ function Composer() {
               {previewEvent ? <FeedCard event={previewEvent} /> : <Skeleton className="h-36 w-full" />}
             </div>
           </Card>
+          {wide && actions}
           {computed.risk && spec && computed.entry && (
             <Card>
               <CardHeader

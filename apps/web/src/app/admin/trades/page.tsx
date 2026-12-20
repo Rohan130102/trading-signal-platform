@@ -11,6 +11,8 @@ import {
   TRADE_TYPE_LABELS,
   type TradeAggregate,
   type TradeCategory,
+  TRADING_METHOD_LABELS,
+  type TradingMethod,
   tradeName,
   type TradeStatus,
   type TradeSummary,
@@ -31,6 +33,7 @@ import { NetRoi } from '@/components/returns';
 import { DirectionBadge, StatusBadge } from '@/components/trade';
 import {
   CategoryFilter,
+  MethodFilter,
   PositionalBadge,
   TradeTypeBadge,
   TradeTypeFilter,
@@ -86,6 +89,7 @@ const INITIAL = {
   status: 'LIVE' as StateFilter,
   tradeType: '' as TradeType | '',
   category: '' as TradeCategory | '',
+  method: '' as TradingMethod | '',
   mode: 'ANY' as Mode,
   archived: 'ANY' as ArchiveFilter,
   removed: 'ANY' as ScreensFilter,
@@ -267,7 +271,7 @@ function AdminTradesPage() {
   const wide = useMediaQuery('(min-width: 1024px)');
   const master = useMe().data?.isMasterAdmin === true;
   const client = useQueryClient();
-  const { q, symbol, status, tradeType, category, mode, archived, removed } = filters;
+  const { q, symbol, status, tradeType, category, method, mode, archived, removed } = filters;
   /** Only the Master Admin can look at deleted trades; the server ignores the filter for anyone else. */
   const deleted: DeletedFilter = master && filters.deleted === 'DELETED' ? 'DELETED' : 'NOT_DELETED';
   const viewingDeleted = deleted === 'DELETED';
@@ -282,7 +286,21 @@ function AdminTradesPage() {
     queryFn: () => api.get<{ instruments: InstrumentRow[] }>('/admin/instruments'),
   });
   const trades = useQuery({
-    queryKey: ['admin', 'trades', q, status, symbol, tradeType, category, mode, page, archived, removed, deleted],
+    queryKey: [
+      'admin',
+      'trades',
+      q,
+      status,
+      symbol,
+      tradeType,
+      category,
+      method,
+      mode,
+      page,
+      archived,
+      removed,
+      deleted,
+    ],
     queryFn: () =>
       api.get<Result>(
         `/admin/trades${queryString({
@@ -290,6 +308,7 @@ function AdminTradesPage() {
           symbol,
           tradeType,
           category,
+          method,
           mode,
           page,
           pageSize: 25,
@@ -362,6 +381,7 @@ function AdminTradesPage() {
   if (mode !== 'ANY') chips.push({ label: MODE_LABELS[mode], clear: { mode: 'ANY' } });
   if (category) chips.push({ label: TRADE_CATEGORY_LABELS[category], clear: { category: '' } });
   if (tradeType) chips.push({ label: TRADE_TYPE_LABELS[tradeType], clear: { tradeType: '' } });
+  if (method) chips.push({ label: TRADING_METHOD_LABELS[method], clear: { method: '' } });
   if (archived !== 'ANY') chips.push({ label: ARCHIVE_LABELS[archived], clear: { archived: 'ANY' } });
   if (removed !== 'ANY') chips.push({ label: SCREENS_LABELS[removed], clear: { removed: 'ANY' } });
   if (viewingDeleted) chips.push({ label: 'Deleted trades', clear: { deleted: 'NOT_DELETED' } });
@@ -369,6 +389,7 @@ function AdminTradesPage() {
     status === INITIAL.status &&
     mode === INITIAL.mode &&
     !category &&
+    !method &&
     !tradeType &&
     archived === INITIAL.archived &&
     removed === INITIAL.removed &&
@@ -449,6 +470,7 @@ function AdminTradesPage() {
                   status: INITIAL.status,
                   mode: INITIAL.mode,
                   category: '',
+                  method: '',
                   tradeType: '',
                   archived: INITIAL.archived,
                   removed: INITIAL.removed,
@@ -500,6 +522,10 @@ function AdminTradesPage() {
           <div>
             <p className="mb-1.5 text-[13px] font-medium text-muted">Type</p>
             <TradeTypeFilter value={tradeType || null} onChange={(v) => update({ tradeType: v ?? '' })} />
+          </div>
+          <div>
+            <p className="mb-1.5 text-[13px] font-medium text-muted">Method</p>
+            <MethodFilter value={method || null} onChange={(v) => update({ method: v ?? '' })} />
           </div>
           <div>
             <p className="mb-1.5 text-[13px] font-medium text-muted" aria-hidden>

@@ -31,6 +31,8 @@ export interface SignalsQuery {
   direction?: Direction;
   tradeType?: TradeType;
   category?: TradeCategory;
+  /** Regular or options trades only. */
+  method?: 'REGULAR' | 'OPTIONS';
   status: StatusGroup;
   before?: number;
   limit: number;
@@ -80,6 +82,7 @@ export class FeedService {
       ...(query.direction ? { direction: query.direction } : {}),
       ...(query.tradeType ? { tradeType: query.tradeType } : {}),
       ...(query.category ? { category: query.category } : {}),
+      ...(query.method ? { optionRight: query.method === 'OPTIONS' ? { not: null } : null } : {}),
     };
     const rows = await this.prisma.trade.findMany({
       where,

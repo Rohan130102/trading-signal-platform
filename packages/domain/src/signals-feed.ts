@@ -3,6 +3,7 @@ import type { FeedEvent, PublicOutcome, TradeSummary } from './dto.js';
 import { DIRECTIONS, type Direction } from './signal.js';
 import { LIVE_STATUSES, TERMINAL_STATUSES, type EventCategory, type EventType, type TradeStatus } from './status.js';
 import { parseTradeType, TRADE_CATEGORIES, TRADE_TYPES, type TradeType } from './trade-type.js';
+import { TRADING_METHODS, type TradingMethod } from './instrument.js';
 
 /**
  * The subscriber's Signals list groups every update under its trade, newest activity first. Filters
@@ -44,9 +45,17 @@ export interface SignalFilter {
   status: StatusGroup;
   /** Scalping, intraday or swing. Null or absent means every type, including trades from before types existed. */
   tradeType?: TradeType | null;
+  /** Regular or options trades. Null or absent means both. */
+  method?: TradingMethod | null;
 }
 
-export const EMPTY_SIGNAL_FILTER: SignalFilter = { symbols: [], direction: null, status: 'ALL', tradeType: null };
+export const EMPTY_SIGNAL_FILTER: SignalFilter = {
+  symbols: [],
+  direction: null,
+  status: 'ALL',
+  tradeType: null,
+  method: null,
+};
 
 /** How many filters are switched on, for the badge on the filter button. */
 export function countActiveFilters(filter: SignalFilter): number {
@@ -54,11 +63,13 @@ export function countActiveFilters(filter: SignalFilter): number {
     (filter.symbols.length > 0 ? 1 : 0) +
     (filter.direction ? 1 : 0) +
     (filter.status !== 'ALL' ? 1 : 0) +
-    (filter.tradeType ? 1 : 0)
+    (filter.tradeType ? 1 : 0) +
+    (filter.method ? 1 : 0)
   );
 }
 
-const SYMBOL = /^[A-Z0-9/._-]{1,24}$/;
+/** Symbols in list filters: the instrument rules (trading-methods.ts), without commas, which separate them. */
+const SYMBOL = /^[A-Za-z0-9^][A-Za-z0-9 /._&+:#^=()!'-]{0,31}$/;
 
 /** A filter saved on a phone may name instruments that no longer exist. Those are dropped, not errors. */
 export function normaliseFilter(value: unknown, knownSymbols?: readonly string[]): SignalFilter {
@@ -73,6 +84,7 @@ export function normaliseFilter(value: unknown, knownSymbols?: readonly string[]
     direction: DIRECTIONS.includes(input.direction as Direction) ? (input.direction as Direction) : null,
     status: STATUS_GROUPS.includes(input.status as StatusGroup) ? (input.status as StatusGroup) : 'ALL',
     tradeType: parseTradeType(input.tradeType),
+    method: TRADING_METHODS.includes(input.method as TradingMethod) ? (input.method as TradingMethod) : null,
   };
 }
 
@@ -83,12 +95,13 @@ export function filterToQuery(filter: SignalFilter): Record<string, string | und
     direction: filter.direction ?? undefined,
     status: filter.status === 'ALL' ? undefined : filter.status,
     tradeType: filter.tradeType ?? undefined,
+    method: filter.method ?? undefined,
   };
 }
 
 export const symbolList = z
   .string()
-  .max(24 * 40)
+  .max(32 * 40)
   .optional()
   .transform((value) => (value ? [...new Set(value.split(',').map((s) => s.trim()))].filter(Boolean) : []))
   .pipe(z.array(z.string().regex(SYMBOL, 'Unknown instrument')).max(40));
@@ -100,6 +113,8 @@ export const signalsQuerySchema = z.object({
   tradeType: z.enum(TRADE_TYPES).optional(),
   /** Regular or positional only. Left out: both. */
   category: z.enum(TRADE_CATEGORIES).optional(),
+  /** Regular or options trades only. Left out: both. */
+  method: z.enum(TRADING_METHODS).optional(),
   /** Keyset cursor: the activity position of the last card on the previous page. */
   before: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),

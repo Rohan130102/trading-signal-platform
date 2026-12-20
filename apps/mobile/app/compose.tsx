@@ -34,15 +34,29 @@ import {
   type TradeCategory,
   withDefaultTargets,
   formatExpiry,
-  isOptionType,
-  OPTION_RIGHT_LABELS,
+  contractPreview,
+  firstIncompleteField,
+  formatExpiryLong,
+  hasDefaultLevels,
+  incompleteFieldMessage,
+  type InstrumentSpec,
+  levelsAreManual,
+  type OptionLabels,
+  OPTION_STRATEGIES,
   type OptionRight,
   optionStrategyLabel,
+  rightCode,
+  specForMethod,
+  supportedMethods,
+  TRADING_METHOD_LABELS,
+  type TradingMethod,
+  tradeKindLabel,
+  tradeName,
 } from '@signaldesk/domain';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivateTradeButton, DispatchStatus } from '@/admin/parts';
 import { PublishedUploads, ScreenshotPicker } from '@/admin/Screenshots';
@@ -110,13 +124,75 @@ interface FormState {
   sources: TargetSource[];
   /** Publishing a tested trial for real: the new live trade records where it came from. */
   basedOn: { id: string; ref: string } | null;
-  /** Options instruments only: the contract. Buying or selling is the direction, chosen separately. */
+  /** Options only: the contract. Call or put is chosen with the side (Buy Call...), stored apart from it. */
   option: { expiry: string; strike: string; right: OptionRight | null };
+  /** Regular or options, among the methods the instrument supports. Chosen automatically when there is one. */
+  method: TradingMethod;
+  /** The prices typed for the other method, kept so switching back restores them and never mixes them. */
+  stash: Partial<Record<TradingMethod, PriceDraft>>;
+}
+
+/** The prices of one trading method. A premium is never read as a price of the underlying, or the other way. */
+type PriceDraft = Pick<
+  FormState,
+  'entryType' | 'entryLow' | 'entryHigh' | 'custom' | 'targets' | 'stopLoss' | 'levelsLater' | 'offsets' | 'sources'
+>;
+
+const NO_PRICES: PriceDraft = {
+  entryType: 'SINGLE',
+  entryLow: '',
+  entryHigh: '',
+  custom: false,
+  targets: ['', '', ''],
+  stopLoss: '',
+  levelsLater: false,
+  offsets: [null, null, null],
+  sources: [null, null, null],
+};
+
+function pricesOf(f: FormState): PriceDraft {
+  const { entryType, entryLow, entryHigh, custom, targets, stopLoss, levelsLater, offsets, sources } = f;
+  return { entryType, entryLow, entryHigh, custom, targets, stopLoss, levelsLater, offsets, sources };
+}
+
+/** Switches the method: this method's prices are put aside and the other's come back (empty the first time). */
+function switchMethod(f: FormState, method: TradingMethod): FormState {
+  if (f.method === method) return f;
+  return { ...f, ...(f.stash[method] ?? NO_PRICES), method, stash: { ...f.stash, [f.method]: pricesOf(f) } };
+}
+
+/** The method a saved form, draft or trade was written for: an option contract means options. */
+function methodOf(saved: {
+  tradingMethod?: TradingMethod | null;
+  method?: TradingMethod;
+  option?: unknown;
+}): TradingMethod {
+  return saved.tradingMethod ?? saved.method ?? (saved.option ? 'OPTIONS' : 'REGULAR');
+}
+
+/** "20261231" typed on a number pad reads "2026-12-31": the dashes go in as the digits arrive. */
+function typedDate(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 4) return digits;
+  if (digits.length <= 6) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+  return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
+}
+
+/** Where on the screen a field lives, to scroll to it when it is the one still to fill in. */
+type Section = 'instrument' | 'direction' | 'contract' | 'entry' | 'levels';
+function sectionOf(field: string): Section {
+  if (field === 'instrument') return 'instrument';
+  if (field === 'direction' || field === 'option.right') return 'direction';
+  if (field.startsWith('option.')) return 'contract';
+  if (field.startsWith('entry')) return 'entry';
+  return 'levels';
 }
 
 const NO_OPTION: FormState['option'] = { expiry: '', strike: '', right: null };
 
 const EMPTY: FormState = {
+  method: 'REGULAR',
+  stash: {},
   option: NO_OPTION,
   instrumentId: '',
   direction: null,
@@ -149,7 +225,13 @@ const RECENT_KEY = 'recent-instruments';
 
 function Compose() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ direction?: string; symbol?: string; draft?: string; from?: string }>();
+  const params = useLocalSearchParams<{
+    direction?: string;
+    symbol?: string;
+    draft?: string;
+    from?: string;
+    method?: string;
+  }>();
   const c = useColors();
   const client = useQueryClient();
   const toast = useToast();
@@ -182,7 +264,17 @@ function Compose() {
   const [recent, setRecent] = useState<string[]>([]);
   const hydrated = useRef(false);
   const [restored, setRestored] = useState(false);
+  const scroll = useRef<ScrollViewInstance>(null);
+  const sectionY = useRef<Partial<Record<Section, number>>>({});
+  const expiryInput = useRef<InputHandle>(null);
+  const strikeInput = useRef<InputHandle>(null);
   const entryInput = useRef<InputHandle>(null);
+  const entryHighInput = useRef<InputHandle>(null);
+  const stopInput = useRef<InputHandle>(null);
+  const targetInputs = useRef<(InputHandle | null)[]>([]);
+  /** Publishing was tried with something missing: from then on, empty fields say so. */
+  const [attempted, setAttempted] = useState(false);
+  const [blocker, setBlocker] = useState<string | null>(null);
 
   const active = useMemo(() => (instruments.data?.instruments ?? []).filter((i) => i.active), [instruments.data]);
   const ordered = useMemo(
@@ -195,19 +287,86 @@ function Compose() {
       }),
     [active, recent],
   );
-  const spec = active.find((i) => i.id === form.instrumentId);
+  const instrument = active.find((i) => i.id === form.instrumentId);
+  const methods = useMemo(() => (instrument ? supportedMethods(instrument) : []), [instrument]);
+  const spec: InstrumentSpec | undefined = useMemo(
+    () => (instrument ? (specForMethod(instrument, form.method) ?? undefined) : undefined),
+    [instrument, form.method],
+  );
+  const isOptions = form.method === 'OPTIONS' && spec !== undefined;
   const computed = useMemo(() => composeSignal(form, spec), [form, spec]);
-  // An option field not filled in yet is not an error (the contract's hint says what is missing), so it never
-  // hides a real problem such as an entry that is not a number.
-  const issue = computed.issues.find((i) => !(i.field.startsWith('option.') && i.code === 'REQUIRED'));
-  const optionMissing = computed.issues.some((i) => i.field.startsWith('option.') && i.code === 'REQUIRED');
-  const optionError = (field: string) =>
-    computed.issues.find((i) => i.field === field && i.code !== 'REQUIRED')?.message;
+  const manual = levelsAreManual(form, spec);
+  /** A field's problem. "Still empty" is said only once publishing was tried: before that it is just not done yet. */
+  const fieldError = (field: string) =>
+    computed.issues.find((i) => i.field === field && (attempted || i.code !== 'REQUIRED'))?.message;
+  // Under the levels: a problem not shown on a field of its own.
+  const levelsIssue = computed.issues.find(
+    (i) =>
+      (attempted || i.code !== 'REQUIRED') &&
+      i.field !== 'entryLow' &&
+      i.field !== 'entryHigh' &&
+      !i.field.startsWith('option.') &&
+      !(manual && (i.field === 'stopLoss' || i.field.startsWith('targets.'))),
+  );
 
   const set = useCallback(
     <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value })),
     [],
   );
+
+  // The method follows the instrument: one it does not support is switched for one it does.
+  useEffect(() => {
+    if (methods.length > 0 && !methods.includes(form.method)) {
+      setForm((f) => switchMethod(f, methods[0] as TradingMethod));
+    }
+  }, [form.method, methods]);
+  // Without default distances (options usually), levels are typed by hand.
+  useEffect(() => {
+    if (spec && !hasDefaultLevels(spec) && !form.custom) setForm((f) => ({ ...f, custom: true }));
+  }, [spec, form.custom]);
+  // Any change answers the message about what was missing.
+  useEffect(() => setBlocker(null), [form]);
+
+  /** Another instrument: its own contract (a strike belongs to one underlying), and a method it supports. */
+  const chooseInstrument = useCallback(
+    (id: string) => {
+      setForm((f) => {
+        if (f.instrumentId === id) return f;
+        const next: FormState = { ...f, instrumentId: id, option: { ...NO_OPTION, right: f.option.right }, stash: {} };
+        const chosen = active.find((i) => i.id === id);
+        const offered = chosen ? supportedMethods(chosen) : [];
+        return offered.length > 0 && !offered.includes(f.method)
+          ? switchMethod(next, offered[0] as TradingMethod)
+          : next;
+      });
+    },
+    [active],
+  );
+
+  /** Brings a field into view and, when it is typed into, puts the cursor there. Never moves past an empty one. */
+  const focusField = useCallback((field: string | null) => {
+    if (!field) return;
+    const y = sectionY.current[sectionOf(field)];
+    if (y !== undefined) scroll.current?.scrollTo({ y: Math.max(0, y - space.md), animated: true });
+    const input =
+      field === 'option.expiry'
+        ? expiryInput.current
+        : field === 'option.strike'
+          ? strikeInput.current
+          : field === 'entryLow'
+            ? entryInput.current
+            : field === 'entryHigh'
+              ? entryHighInput.current
+              : field === 'stopLoss'
+                ? stopInput.current
+                : field.startsWith('targets.')
+                  ? (targetInputs.current[Number(field.slice('targets.'.length))] ?? null)
+                  : null;
+    input?.focus();
+  }, []);
+  const at = (section: Section) => (event: { nativeEvent: { layout: { y: number } } }) => {
+    sectionY.current[section] = event.nativeEvent.layout.y;
+  };
 
   /**
    * The entry as typed. Targets typed by hand keep their distance from it, so they move with it: entry 100 with
@@ -273,8 +432,13 @@ function Compose() {
       })[0];
       const reuse = active.find((i) => i.symbol === params.symbol);
       if (reuse || direction) {
-        // Reusing an earlier trade carries only its instrument and direction. Prices are always fresh.
-        setForm((f) => ({ ...f, instrumentId: reuse?.id ?? firstChoice?.id ?? '', direction }));
+        // Reusing an earlier trade carries only its instrument, method and direction. Prices are always fresh.
+        setForm((f) => ({
+          ...f,
+          instrumentId: reuse?.id ?? firstChoice?.id ?? '',
+          direction,
+          method: params.method === 'OPTIONS' ? 'OPTIONS' : 'REGULAR',
+        }));
         setRestored(true);
         return;
       }
@@ -287,7 +451,7 @@ function Compose() {
         try {
           const saved = JSON.parse(raw) as { form: FormState; draftRef: { id: string; version: number } | null };
           if (saved.form.entryLow || saved.form.direction) {
-            setForm({ ...EMPTY, ...saved.form });
+            setForm({ ...EMPTY, ...saved.form, method: methodOf(saved.form), stash: saved.form.stash ?? {} });
             setDraftRef(saved.draftRef);
             if (
               saved.form.custom ||
@@ -307,7 +471,7 @@ function Compose() {
       if (firstChoice) setForm((f) => ({ ...f, instrumentId: firstChoice.id }));
       setRestored(true);
     })();
-  }, [active, instruments.data, params.direction, params.draft, params.from, params.symbol]);
+  }, [active, instruments.data, params.direction, params.draft, params.from, params.method, params.symbol]);
 
   useEffect(() => {
     if (restored) void secure.setComposer(JSON.stringify({ form, draftRef }));
@@ -334,6 +498,7 @@ function Compose() {
       option: d.option
         ? { expiry: d.option.expiry ?? '', strike: d.option.strike ?? '', right: d.option.right ?? null }
         : NO_OPTION,
+      method: methodOf(d),
       category: d.category ?? 'REGULAR',
       publishMode: d.publishMode ?? 'LIVE',
       offsets:
@@ -384,6 +549,7 @@ function Compose() {
       commentary: t.commentary ?? '',
       basedOn: { id: t.id, ref: t.ref },
       option: t.option ? { expiry: t.option.expiry, strike: t.option.strike, right: t.option.right } : NO_OPTION,
+      method: methodOf(t),
     });
     if (t.commentary) setAdvanced(true);
   }, [active, instruments.data, source.data]);
@@ -407,6 +573,7 @@ function Compose() {
       templateId: computed.upcoming ? null : form.templateId || null,
       commentary: form.commentary.trim() || undefined,
       option: computed.option,
+      tradingMethod: form.method,
     }),
     [computed, form],
   );
@@ -462,9 +629,10 @@ function Compose() {
         entryHigh: form.entryHigh.trim() || null,
         targets: form.custom ? form.targets.map((t) => t.trim()).filter(Boolean) : [],
         stopLoss: form.custom ? form.stopLoss.trim() || null : null,
-        option: isOptionType(spec?.assetClass)
+        option: isOptions
           ? { expiry: form.option.expiry || null, strike: form.option.strike.trim() || null, right: form.option.right }
           : null,
+        tradingMethod: form.method,
         priority: form.priority,
         category: form.category,
         publishMode: form.basedOn ? 'LIVE' : form.publishMode,
@@ -520,6 +688,30 @@ function Compose() {
   );
 
   const ready = Boolean(spec && form.direction && isSignalReady(computed));
+  /** "Buy Call BTC/USD" or "BUY BTC/USD": what the Review button and the review sheet call this signal. */
+  const signalName =
+    spec && form.direction
+      ? isOptions && form.option.right
+        ? `${optionStrategyLabel(form.direction, form.option.right)} ${spec.symbol}`
+        : `${form.direction} ${spec.symbol}`
+      : '';
+  /**
+   * Review, or when something is still missing, say what in one line and go to it: the first empty or wrong field
+   * in the order shown, never one further down.
+   */
+  const review = () => {
+    if (ready) {
+      publish.reset();
+      setReviewing(true);
+      return;
+    }
+    setAttempted(true);
+    const field = firstIncompleteField(form, spec, computed);
+    const message = incompleteFieldMessage(field, spec, computed);
+    setBlocker(message);
+    AccessibilityInfo.announceForAccessibility(message);
+    focusField(field);
+  };
   const duplicate =
     publish.error instanceof ApiError && publish.error.code === 'DUPLICATE_SIGNAL' ? publish.error : null;
   const hasWork = Boolean(form.entryLow || form.commentary || form.custom);
@@ -529,10 +721,11 @@ function Compose() {
     setDraftRef(null);
     publish.reset();
     setCycle((n) => n + 1);
-    setForm((f) => ({ ...EMPTY, instrumentId: f.instrumentId }));
+    // The next signal starts with its side, so nothing is focused: the cursor never skips ahead to the entry.
+    setForm((f) => ({ ...EMPTY, instrumentId: f.instrumentId, method: f.method }));
+    setAttempted(false);
     setAdvanced(false);
     setShots([]);
-    setTimeout(() => entryInput.current?.focus(), 50);
   };
 
   if (published) return <Published trade={published} shots={shots} onAnother={another} onDone={() => router.back()} />;
@@ -565,6 +758,7 @@ function Compose() {
       </View>
       <KeyboardArea style={styles.fill}>
         <ScrollView
+          ref={scroll}
           testID="compose-scroll"
           style={styles.fill}
           contentContainerStyle={styles.body}
@@ -602,78 +796,347 @@ function Compose() {
             </Notice>
           )}
           {ordered.length > 0 && (
-            <ChipRow>
-              {ordered.map((instrument) => (
-                <Chip
-                  key={instrument.id}
-                  testID={`instrument-${instrument.symbol}`}
-                  label={instrument.symbol}
-                  on={form.instrumentId === instrument.id}
-                  onPress={() => set('instrumentId', instrument.id)}
-                />
-              ))}
-            </ChipRow>
+            <View onLayout={at('instrument')}>
+              <ChipRow>
+                {ordered.map((item) => (
+                  <Chip
+                    key={item.id}
+                    testID={`instrument-${item.symbol}`}
+                    label={item.symbol}
+                    on={form.instrumentId === item.id}
+                    onPress={() => chooseInstrument(item.id)}
+                  />
+                ))}
+              </ChipRow>
+            </View>
           )}
-          <View style={styles.directions}>
-            <DirectionButton direction="BUY" on={form.direction === 'BUY'} onPress={() => set('direction', 'BUY')} />
-            <DirectionButton direction="SELL" on={form.direction === 'SELL'} onPress={() => set('direction', 'SELL')} />
-          </View>
-          {isOptionType(spec?.assetClass) && (
-            <View style={{ gap: space.sm }} testID="option-contract">
-              <T v="label" c="muted">
-                Option contract
-                {form.direction && form.option.right
-                  ? ` · ${optionStrategyLabel(form.direction, form.option.right)}`
-                  : ''}
+          {methods.length > 1 ? (
+            <View style={{ gap: space.xs }} testID="trading-method">
+              <T v="small" c="muted" style={{ fontWeight: '500' }}>
+                Trading method
               </T>
+              <Segmented<TradingMethod>
+                label="Trading method"
+                options={methods.map((m) => ({ value: m, label: TRADING_METHOD_LABELS[m], testID: `method-${m}` }))}
+                value={form.method}
+                onChange={(m) => setForm((f) => switchMethod(f, m))}
+              />
+            </View>
+          ) : (
+            isOptions && (
+              <T v="small" c="muted" testID="trading-method">
+                {`${spec?.symbol ?? ''} is traded as options.`}
+              </T>
+            )
+          )}
+          <View onLayout={at('direction')}>
+            {isOptions ? (
+              <StrategyGrid
+                direction={form.direction}
+                right={form.option.right}
+                labels={spec?.optionLabels}
+                error={attempted ? fieldError('option.right') : undefined}
+                onChange={(direction, right) => setForm((f) => ({ ...f, direction, option: { ...f.option, right } }))}
+              />
+            ) : (
+              <View style={styles.directions}>
+                <DirectionButton
+                  direction="BUY"
+                  on={form.direction === 'BUY'}
+                  onPress={() => set('direction', 'BUY')}
+                />
+                <DirectionButton
+                  direction="SELL"
+                  on={form.direction === 'SELL'}
+                  onPress={() => set('direction', 'SELL')}
+                />
+              </View>
+            )}
+          </View>
+          {isOptions && spec && (
+            <Card style={{ gap: space.sm }} testID="option-contract">
+              <View onLayout={at('contract')} style={{ gap: space.sm }}>
+                <T v="label" c="muted" style={{ textTransform: 'uppercase' }}>
+                  Contract
+                  {form.direction && form.option.right
+                    ? ` · ${optionStrategyLabel(form.direction, form.option.right)}`
+                    : ''}
+                </T>
+                <View style={styles.pair}>
+                  <View style={styles.half}>
+                    <Field
+                      ref={expiryInput}
+                      testID="option-expiry"
+                      label="Expiry"
+                      placeholder="YYYY-MM-DD"
+                      keyboardType="number-pad"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      maxLength={10}
+                      returnKeyType="next"
+                      submitBehavior="submit"
+                      onSubmitEditing={() => strikeInput.current?.focus()}
+                      value={form.option.expiry}
+                      onChangeText={(value) => set('option', { ...form.option, expiry: typedDate(value) })}
+                      hint={
+                        /^\d{4}-\d{2}-\d{2}$/.test(form.option.expiry)
+                          ? formatExpiryLong(form.option.expiry)
+                          : 'Year, month, day'
+                      }
+                      error={fieldError('option.expiry')}
+                    />
+                  </View>
+                  <View style={styles.half}>
+                    <PriceField
+                      ref={strikeInput}
+                      testID="option-strike"
+                      label="Strike"
+                      returnKeyType="next"
+                      submitBehavior="submit"
+                      onSubmitEditing={() => entryInput.current?.focus()}
+                      value={form.option.strike}
+                      onChange={(value) => set('option', { ...form.option, strike: value })}
+                      error={fieldError('option.strike')}
+                    />
+                  </View>
+                </View>
+                {(instrument?.optionExpiries.length ?? 0) > 0 && (
+                  <View style={{ gap: space.xs }} testID="used-expiries">
+                    <T v="caption" c="subtle">
+                      Used before
+                    </T>
+                    <ChipRow>
+                      {(instrument?.optionExpiries ?? []).map((d) => (
+                        <Chip
+                          key={d}
+                          testID={`expiry-${d}`}
+                          label={formatExpiry(d)}
+                          on={form.option.expiry === d}
+                          onPress={() => set('option', { ...form.option, expiry: d })}
+                        />
+                      ))}
+                    </ChipRow>
+                  </View>
+                )}
+                {(() => {
+                  const line = contractPreview({
+                    symbol: spec.symbol,
+                    direction: form.direction,
+                    right: form.option.right,
+                    expiry: form.option.expiry,
+                    strike: form.option.strike,
+                    labels: spec.optionLabels,
+                  });
+                  return line ? (
+                    <View style={[styles.preview, { backgroundColor: c.bg }]}>
+                      <T v="strong" num testID="contract-preview">
+                        {line}
+                      </T>
+                    </View>
+                  ) : null;
+                })()}
+                <T v="small" c="subtle">
+                  {`Prices below are premiums, in ${spec.quoteCurrency}.${spec.exchange ? ` Venue: ${spec.exchange}.` : ''}`}
+                </T>
+              </View>
+            </Card>
+          )}
+          <View style={{ gap: space.md }} onLayout={at('entry')}>
+            <Segmented
+              label="Entry type"
+              options={[
+                { value: 'SINGLE', label: isOptions ? 'Single premium' : 'Single price', testID: 'entry-single' },
+                { value: 'RANGE', label: isOptions ? 'Premium range' : 'Price range', testID: 'entry-range' },
+              ]}
+              value={form.entryType}
+              onChange={(value) =>
+                setForm((f) => ({
+                  ...f,
+                  entryType: value,
+                  offsets: value === 'SINGLE' ? targetOffsets(f.entryLow, f.targets) : f.offsets,
+                }))
+              }
+            />
+            {form.entryType === 'SINGLE' ? (
+              <PriceField
+                ref={entryInput}
+                testID="entry-price"
+                big
+                label={isOptions ? 'Entry premium' : 'Entry'}
+                value={form.entryLow}
+                onChange={setEntry}
+                onBlur={settleEntry}
+                returnKeyType={manual ? 'next' : 'done'}
+                submitBehavior={manual ? 'submit' : 'blurAndSubmit'}
+                onSubmitEditing={() => manual && stopInput.current?.focus()}
+                error={fieldError('entryLow')}
+                placeholder={spec ? formatPrice(spec, '0').replace(/,/g, '') : '0.00'}
+              />
+            ) : (
               <View style={styles.pair}>
                 <View style={styles.half}>
-                  <Field
-                    testID="option-expiry"
-                    label="Expiry"
-                    placeholder="YYYY-MM-DD"
-                    keyboardType="numbers-and-punctuation"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    maxLength={10}
-                    value={form.option.expiry}
-                    onChangeText={(value) => set('option', { ...form.option, expiry: value.trim() })}
-                    hint={/^\d{4}-\d{2}-\d{2}$/.test(form.option.expiry) ? formatExpiry(form.option.expiry) : undefined}
-                    error={optionError('option.expiry')}
+                  <PriceField
+                    ref={entryInput}
+                    testID="entry-low"
+                    big
+                    label="From"
+                    value={form.entryLow}
+                    onChange={(value) => set('entryLow', value)}
+                    returnKeyType="next"
+                    submitBehavior="submit"
+                    onSubmitEditing={() => entryHighInput.current?.focus()}
+                    error={fieldError('entryLow')}
                   />
                 </View>
                 <View style={styles.half}>
                   <PriceField
-                    testID="option-strike"
-                    label="Strike"
-                    placeholder="24500"
-                    value={form.option.strike}
-                    onChange={(value) => set('option', { ...form.option, strike: value })}
-                    error={optionError('option.strike')}
+                    ref={entryHighInput}
+                    testID="entry-high"
+                    big
+                    label="To"
+                    value={form.entryHigh}
+                    onChange={(value) => set('entryHigh', value)}
+                    returnKeyType={manual && !form.levelsLater ? 'next' : 'done'}
+                    submitBehavior={manual && !form.levelsLater ? 'submit' : 'blurAndSubmit'}
+                    onSubmitEditing={() => manual && !form.levelsLater && stopInput.current?.focus()}
+                    error={fieldError('entryHigh')}
                   />
                 </View>
               </View>
-              <Segmented<OptionRight>
-                label="Call or put"
-                options={(['CE', 'PE'] as const).map((r) => ({
-                  value: r,
-                  label: `${r} · ${OPTION_RIGHT_LABELS[r]}`,
-                  testID: `option-${r}`,
-                }))}
-                value={form.option.right}
-                onChange={(value) => set('option', { ...form.option, right: value })}
-              />
-              {optionMissing && (
-                <T v="small" c="muted" testID="option-missing">
-                  To continue, choose the expiry, the strike, and CE or PE.
-                </T>
+            )}
+          </View>
+          <View onLayout={at('levels')}>
+            <Card style={{ gap: space.md }} testID="compose-levels">
+              {form.entryType === 'RANGE' && (
+                <Segmented<'NOW' | 'LATER'>
+                  label="When to set targets and stop-loss"
+                  value={form.levelsLater ? 'LATER' : 'NOW'}
+                  onChange={(v) => set('levelsLater', v === 'LATER')}
+                  options={[
+                    { value: 'NOW', label: 'Levels now', testID: 'compose-levels-now' },
+                    { value: 'LATER', label: 'At activation', testID: 'compose-levels-later' },
+                  ]}
+                />
               )}
-              <T v="small" c="subtle">
-                Prices below are premiums. Buy or sell is the side taken on this contract.
-              </T>
-            </View>
-          )}
-          <View style={{ gap: space.xs }}>
+              {computed.upcoming ? (
+                <T c="muted" testID="compose-upcoming">
+                  Subscribers see an upcoming trade with this entry zone. Enter the final entry, targets and stop-loss
+                  when you activate it.
+                </T>
+              ) : (
+                <>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <T v="label" c="muted" style={{ textTransform: 'uppercase' }}>
+                      {manual ? 'Your levels' : 'Calculated levels'}
+                    </T>
+                    {spec && !manual && spec.defaultTargetPoints !== null && spec.defaultStopPoints !== null && (
+                      <T v="caption" c="subtle" num>
+                        {`${formatPoints(spec.defaultTargetPoints)} / ${formatPoints(spec.defaultStopPoints)} pts`}
+                      </T>
+                    )}
+                  </View>
+                  {manual && form.sources.includes('default') && (
+                    <T v="caption" c="subtle" testID="compose-default-targets">
+                      Targets start at the default distances from the entry. Change any of them.
+                    </T>
+                  )}
+                  {manual ? (
+                    <View style={{ gap: space.md }}>
+                      <PriceField
+                        ref={stopInput}
+                        testID="custom-stop"
+                        label={isOptions ? 'Stop-loss premium' : 'Stop-loss'}
+                        value={form.stopLoss}
+                        onChange={(value) => set('stopLoss', value)}
+                        returnKeyType="next"
+                        submitBehavior="submit"
+                        onSubmitEditing={() => targetInputs.current[0]?.focus()}
+                        error={fieldError('stopLoss')}
+                      />
+                      {form.targets.map((value, i) => (
+                        <PriceField
+                          key={i}
+                          ref={(el) => {
+                            targetInputs.current[i] = el;
+                          }}
+                          testID={`custom-target-${i + 1}`}
+                          label={i === 0 ? 'Target 1' : `Target ${i + 1} (optional)`}
+                          value={value}
+                          onChange={(next) => setTarget(i, next)}
+                          returnKeyType={i < form.targets.length - 1 ? 'next' : 'done'}
+                          submitBehavior={i < form.targets.length - 1 ? 'submit' : 'blurAndSubmit'}
+                          onSubmitEditing={() => targetInputs.current[i + 1]?.focus()}
+                          error={fieldError(`targets.${i}`)}
+                        />
+                      ))}
+                    </View>
+                  ) : spec && form.direction && computed.entry && computed.targets.length > 0 ? (
+                    <Levels
+                      big
+                      precision={spec.pricePrecision}
+                      targets={computed.targets.map((price, i) => ({ index: i + 1, price, status: 'OPEN' as const }))}
+                      stopLoss={computed.stopLoss}
+                    />
+                  ) : (
+                    <T c="muted">
+                      {form.direction
+                        ? 'Enter an entry price and the target and stop-loss appear here.'
+                        : 'Choose BUY or SELL, then enter a price.'}
+                    </T>
+                  )}
+                  {computed.risk && (
+                    <>
+                      <Divider />
+                      <T v="small" c="muted" num testID="compose-risk">
+                        {`Stop ${formatPoints(computed.risk.stopPoints)} pts`}
+                        {computed.risk.targets
+                          .map(
+                            (t) =>
+                              ` · Target ${t.index} ${formatPoints(t.points)} pts${t.rewardToRisk ? ` (1:${t.rewardToRisk})` : ''}`,
+                          )
+                          .join('')}
+                      </T>
+                    </>
+                  )}
+                  {levelsIssue && (
+                    <T v="small" c="stop" testID="compose-issue">
+                      {levelsIssue.message}
+                    </T>
+                  )}
+                  {spec && hasDefaultLevels(spec) && (
+                    <ToggleRow
+                      testID="compose-custom"
+                      label={ACTIONS.editLevelsManually}
+                      value={form.custom}
+                      onChange={(value) => {
+                        if (value && computed.auto) {
+                          const targets = [...computed.auto.targets, '', '', ''].slice(0, 3) as FormState['targets'];
+                          setForm((f) => ({
+                            ...f,
+                            custom: true,
+                            targets,
+                            offsets: targetOffsets(f.entryLow, targets),
+                            sources: targets.map((t) => (t ? 'default' : null)),
+                            stopLoss: computed.auto?.stopLoss ?? '',
+                          }));
+                        } else {
+                          setForm((f) => ({
+                            ...f,
+                            custom: value,
+                            offsets: value ? targetOffsets(f.entryLow, f.targets) : f.offsets,
+                          }));
+                        }
+                      }}
+                    />
+                  )}
+                </>
+              )}
+            </Card>
+          </View>
+          <View style={{ gap: space.sm }} testID="trade-style">
+            <T v="label" c="muted" style={{ textTransform: 'uppercase' }}>
+              Trade style
+            </T>
             <Segmented
               label="Trade type"
               options={TRADE_TYPES.map((t) => ({
@@ -687,180 +1150,13 @@ function Compose() {
             <T v="small" c="subtle">
               {TRADE_TYPE_HINTS[form.tradeType]}
             </T>
-          </View>
-          <TradeFlags
-            category={form.category}
-            priority={form.priority}
-            onCategory={(v) => set('category', v)}
-            onPriority={(v) => set('priority', v)}
-          />
-          <Segmented
-            label="Entry type"
-            options={[
-              { value: 'SINGLE', label: 'Single price', testID: 'entry-single' },
-              { value: 'RANGE', label: 'Price range', testID: 'entry-range' },
-            ]}
-            value={form.entryType}
-            onChange={(value) =>
-              setForm((f) => ({
-                ...f,
-                entryType: value,
-                offsets: value === 'SINGLE' ? targetOffsets(f.entryLow, f.targets) : f.offsets,
-              }))
-            }
-          />
-          {form.entryType === 'SINGLE' ? (
-            <PriceField
-              ref={entryInput}
-              testID="entry-price"
-              big
-              label="Entry"
-              value={form.entryLow}
-              onChange={setEntry}
-              onBlur={settleEntry}
-              error={issue?.field === 'entryLow' ? issue.message : undefined}
-              placeholder={spec ? formatPrice(spec, '0').replace(/,/g, '') : '0.00'}
+            <TradeFlags
+              category={form.category}
+              priority={form.priority}
+              onCategory={(v) => set('category', v)}
+              onPriority={(v) => set('priority', v)}
             />
-          ) : (
-            <View style={styles.pair}>
-              <View style={styles.half}>
-                <PriceField
-                  ref={entryInput}
-                  testID="entry-low"
-                  big
-                  label="From"
-                  value={form.entryLow}
-                  onChange={(value) => set('entryLow', value)}
-                  error={issue?.field === 'entryLow' ? issue.message : undefined}
-                />
-              </View>
-              <View style={styles.half}>
-                <PriceField
-                  testID="entry-high"
-                  big
-                  label="To"
-                  value={form.entryHigh}
-                  onChange={(value) => set('entryHigh', value)}
-                  error={issue?.field === 'entryHigh' ? issue.message : undefined}
-                />
-              </View>
-            </View>
-          )}
-          <Card style={{ gap: space.md }} testID="compose-levels">
-            {form.entryType === 'RANGE' && (
-              <Segmented<'NOW' | 'LATER'>
-                label="When to set targets and stop-loss"
-                value={form.levelsLater ? 'LATER' : 'NOW'}
-                onChange={(v) => set('levelsLater', v === 'LATER')}
-                options={[
-                  { value: 'NOW', label: 'Levels now', testID: 'compose-levels-now' },
-                  { value: 'LATER', label: 'At activation', testID: 'compose-levels-later' },
-                ]}
-              />
-            )}
-            {computed.upcoming ? (
-              <T c="muted" testID="compose-upcoming">
-                Subscribers see an upcoming trade with this entry zone. Enter the final entry, targets and stop-loss
-                when you activate it.
-              </T>
-            ) : (
-              <>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <T v="label" c="muted" style={{ textTransform: 'uppercase' }}>
-                    {form.custom ? 'Your levels' : 'Calculated levels'}
-                  </T>
-                  {spec && !form.custom && (
-                    <T v="caption" c="subtle" num>
-                      {`${formatPoints(spec.defaultTargetPoints)} / ${formatPoints(spec.defaultStopPoints)} pts`}
-                    </T>
-                  )}
-                </View>
-                {form.custom && form.sources.includes('default') && (
-                  <T v="caption" c="subtle" testID="compose-default-targets">
-                    Targets start at the default distances from the entry. Change any of them.
-                  </T>
-                )}
-                {form.custom ? (
-                  <View style={{ gap: space.md }}>
-                    {form.targets.map((value, i) => (
-                      <PriceField
-                        key={i}
-                        testID={`custom-target-${i + 1}`}
-                        label={i === 0 ? 'Target 1' : `Target ${i + 1} (optional)`}
-                        value={value}
-                        onChange={(next) => setTarget(i, next)}
-                      />
-                    ))}
-                    <PriceField
-                      testID="custom-stop"
-                      label="Stop-loss"
-                      value={form.stopLoss}
-                      onChange={(value) => set('stopLoss', value)}
-                    />
-                  </View>
-                ) : spec && form.direction && computed.entry && computed.targets.length > 0 ? (
-                  <Levels
-                    big
-                    precision={spec.pricePrecision}
-                    targets={computed.targets.map((price, i) => ({ index: i + 1, price, status: 'OPEN' as const }))}
-                    stopLoss={computed.stopLoss}
-                  />
-                ) : (
-                  <T c="muted">
-                    {form.direction
-                      ? 'Enter an entry price and the target and stop-loss appear here.'
-                      : 'Choose BUY or SELL, then enter a price.'}
-                  </T>
-                )}
-                {computed.risk && (
-                  <>
-                    <Divider />
-                    <T v="small" c="muted" num testID="compose-risk">
-                      {`Stop ${formatPoints(computed.risk.stopPoints)} pts`}
-                      {computed.risk.targets
-                        .map(
-                          (t) =>
-                            ` · Target ${t.index} ${formatPoints(t.points)} pts${t.rewardToRisk ? ` (1:${t.rewardToRisk})` : ''}`,
-                        )
-                        .join('')}
-                    </T>
-                  </>
-                )}
-                {issue &&
-                  issue.field !== 'entryLow' &&
-                  issue.field !== 'entryHigh' &&
-                  !issue.field.startsWith('option.') && (
-                    <T v="small" c="stop" testID="compose-issue">
-                      {issue.message}
-                    </T>
-                  )}
-                <ToggleRow
-                  testID="compose-custom"
-                  label={ACTIONS.editLevelsManually}
-                  value={form.custom}
-                  onChange={(value) => {
-                    if (value && computed.auto) {
-                      const targets = [...computed.auto.targets, '', '', ''].slice(0, 3) as FormState['targets'];
-                      setForm((f) => ({
-                        ...f,
-                        custom: true,
-                        targets,
-                        offsets: targetOffsets(f.entryLow, targets),
-                        sources: targets.map((t) => (t ? 'default' : null)),
-                        stopLoss: computed.auto?.stopLoss ?? '',
-                      }));
-                    } else {
-                      setForm((f) => ({
-                        ...f,
-                        custom: value,
-                        offsets: value ? targetOffsets(f.entryLow, f.targets) : f.offsets,
-                      }));
-                    }
-                  }}
-                />
-              </>
-            )}
-          </Card>
+          </View>
           <Card style={{ gap: space.md }}>
             {!computed.upcoming && (
               <>
@@ -965,17 +1261,19 @@ function Compose() {
           )}
         </ScrollView>
         <View style={[styles.footer, { borderTopColor: c.line, backgroundColor: c.bg }]}>
+          {blocker && (
+            <T v="small" c="stop" testID="compose-blocker" accessibilityLiveRegion="assertive">
+              {blocker}
+            </T>
+          )}
           <Button
             testID="compose-review"
-            label={ready ? `Review ${form.direction} ${spec?.symbol ?? ''}` : 'Review'}
+            label={ready ? `Review ${signalName}` : 'Review'}
             variant={form.direction === 'SELL' ? 'sell' : form.direction === 'BUY' ? 'buy' : 'primary'}
             large
             heavy
-            disabled={!ready}
-            onPress={() => {
-              publish.reset();
-              setReviewing(true);
-            }}
+            disabled={!spec}
+            onPress={review}
           />
         </View>
       </KeyboardArea>
@@ -1064,6 +1362,67 @@ function Compose() {
   );
 }
 
+/** Buy Call, Buy Put, Sell Call, Sell Put: the side and call or put in one choice, kept apart when stored. */
+function StrategyGrid({
+  direction,
+  right,
+  labels,
+  error,
+  onChange,
+}: {
+  direction: Direction | null;
+  right: OptionRight | null;
+  labels: OptionLabels | undefined;
+  error?: string;
+  onChange: (direction: Direction, right: OptionRight) => void;
+}) {
+  const c = useColors();
+  return (
+    <View style={{ gap: space.xs }} testID="option-strategy">
+      <T v="small" c="muted" style={{ fontWeight: '500' }}>
+        Strategy
+      </T>
+      <View style={styles.strategies} accessibilityRole="radiogroup" accessibilityLabel="Strategy">
+        {OPTION_STRATEGIES.map((s) => {
+          const on = s.direction === direction && s.right === right;
+          const buy = s.direction === 'BUY';
+          const color = buy ? c.buy : c.sell;
+          const label = optionStrategyLabel(s.direction, s.right);
+          return (
+            <Pressable
+              key={`${s.direction}-${s.right}`}
+              testID={`strategy-${s.direction}-${s.right}`}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+              accessibilityLabel={label}
+              onPress={() => onChange(s.direction, s.right)}
+              style={({ pressed }) => [
+                styles.strategy,
+                { backgroundColor: on ? color : buy ? c.buySoft : c.sellSoft, opacity: pressed ? 0.8 : 1 },
+              ]}
+            >
+              <Ionicons name={buy ? 'arrow-up' : 'arrow-down'} size={18} color={on ? c.bg : color} />
+              <T v="strong" style={{ color: on ? c.bg : color }}>
+                {label}
+              </T>
+              {labels === 'CE_PE' && (
+                <T v="caption" style={{ color: on ? c.bg : color }}>
+                  {rightCode(s.right, labels)}
+                </T>
+              )}
+            </Pressable>
+          );
+        })}
+      </View>
+      {error ? (
+        <T v="small" c="stop">
+          {error}
+        </T>
+      ) : null}
+    </View>
+  );
+}
+
 function DirectionButton({ direction, on, onPress }: { direction: Direction; on: boolean; onPress: () => void }) {
   const c = useColors();
   const buy = direction === 'BUY';
@@ -1127,7 +1486,7 @@ function Published({
           Published
         </T>
         <T c="muted" center num>
-          {`${trade.direction} ${trade.symbol} · ${trade.ref}`}
+          {`${tradeKindLabel(trade)} · ${tradeName(trade)} · ${trade.ref}`}
         </T>
         <TrialBadge trial={trade.publishMode === 'TRIAL'} />
         <T v="small" c="muted" center testID="published-start">
@@ -1209,6 +1568,19 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   pair: { flexDirection: 'row', gap: space.md },
+  strategies: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  strategy: {
+    flexBasis: '47%',
+    flexGrow: 1,
+    minHeight: 52,
+    borderRadius: radius.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: space.sm,
+  },
+  preview: { borderRadius: radius.sm, paddingHorizontal: space.md, paddingVertical: space.sm },
   half: { flex: 1 },
   moreRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
   footer: { padding: space.lg, gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth },

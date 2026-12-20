@@ -5,15 +5,41 @@ import type { Issue } from './instrument.js';
 import type { Direction } from './signal.js';
 
 /**
- * Option contracts. An options instrument (an underlying such as NIFTY, with its exchange, tick size and lot size)
- * carries the contract on each trade: expiry, strike and call or put. Buying or selling is the trade's direction,
- * chosen on its own, so all four combinations exist. Prices on such a trade are premiums.
+ * Option contracts. Any instrument with options switched on (BTC/USD, NIFTY) carries the contract on each options
+ * trade: expiry, strike and call or put, with the venue and the underlying. Buying or selling is the trade's
+ * direction, stored on its own, so all four combinations exist. Prices on such a trade are premiums.
  */
 
+/** Stored values: CE is a call, PE a put, whatever the venue calls them. */
 export const OPTION_RIGHTS = ['CE', 'PE'] as const;
 export type OptionRight = (typeof OPTION_RIGHTS)[number];
 
 export const OPTION_RIGHT_LABELS: Record<OptionRight, string> = { CE: 'Call', PE: 'Put' };
+
+/**
+ * How a venue names calls and puts in a contract: "BTC/USD 100000 CALL" or, on Indian exchanges, "NIFTY 24500 CE".
+ * Set per instrument; a trade keeps the one it was published with.
+ */
+export const OPTION_LABEL_STYLES = ['CALL_PUT', 'CE_PE'] as const;
+export type OptionLabels = (typeof OPTION_LABEL_STYLES)[number];
+export const OPTION_LABEL_STYLE_LABELS: Record<OptionLabels, string> = {
+  CALL_PUT: 'CALL / PUT',
+  CE_PE: 'CE / PE',
+};
+
+/** "CALL" or "CE", as the venue writes it. Records from before styles existed are CE/PE. */
+export function rightCode(right: OptionRight, labels: OptionLabels = 'CE_PE'): string {
+  if (labels === 'CE_PE') return right;
+  return right === 'CE' ? 'CALL' : 'PUT';
+}
+
+/** The four ways to trade an option, in the order the composer shows them: a two-by-two grid. */
+export const OPTION_STRATEGIES = [
+  { direction: 'BUY', right: 'CE' },
+  { direction: 'BUY', right: 'PE' },
+  { direction: 'SELL', right: 'CE' },
+  { direction: 'SELL', right: 'PE' },
+] as const satisfies readonly { direction: Direction; right: OptionRight }[];
 
 export interface OptionContract {
   /** Expiry date, YYYY-MM-DD, as the exchange states it. */
@@ -81,6 +107,35 @@ export function contractKey(symbol: string, exchange: string | null | undefined,
 }
 
 /** "24 DEC", with the year when it is not the current one. */
+/** Today's date (YYYY-MM-DD) in the desk's time zone: the earliest expiry a new contract may have. */
+export function todayInZone(timezone: string, now: Date = new Date()): string {
+  return DateTime.fromJSDate(now).setZone(timezone).toISODate() ?? now.toISOString().slice(0, 10);
+}
+
+/** "Wed 31 Dec 2026": an expiry written out in full, for the contract preview. */
+export function formatExpiryLong(expiry: string): string {
+  const d = DateTime.fromISO(expiry, { zone: 'utc' });
+  return d.isValid ? d.toFormat('ccc d LLL yyyy') : expiry;
+}
+
+/**
+ * The contract being composed, in words: "SELL BTC/USD 100000 CALL · Expiry Wed 31 Dec 2026". Null until the side,
+ * call or put, the expiry and the strike are all there.
+ */
+export function contractPreview(input: {
+  symbol: string;
+  direction: Direction | null;
+  right: OptionRight | null;
+  expiry: string;
+  strike: string;
+  labels?: OptionLabels;
+}): string | null {
+  const strike = input.strike.trim();
+  if (!input.direction || !input.right || !input.expiry.trim() || !isDecimalLiteral(strike)) return null;
+  const contract = `${input.direction} ${input.symbol} ${canon(strike)} ${rightCode(input.right, input.labels)}`;
+  return `${contract} · Expiry ${formatExpiryLong(input.expiry.trim())}`;
+}
+
 export function formatExpiry(expiry: string, now: Date = new Date()): string {
   const d = DateTime.fromISO(expiry, { zone: 'utc' });
   if (!d.isValid) return expiry;
@@ -88,19 +143,33 @@ export function formatExpiry(expiry: string, now: Date = new Date()): string {
   return d.toFormat(sameYear ? 'd LLL' : 'd LLL yyyy').toUpperCase();
 }
 
-/** "NIFTY 24500 CE". */
-export function contractLabel(symbol: string, contract: OptionContract): string {
-  return `${symbol} ${canon(contract.strike)} ${contract.right}`;
+/** "NIFTY 24500 CE" or "BTC/USD 100000 CALL". */
+export function contractLabel(symbol: string, contract: OptionContract, labels?: OptionLabels): string {
+  return `${symbol} ${canon(contract.strike)} ${rightCode(contract.right, labels)}`;
 }
 
 /** "NIFTY 24500 CE · 24 DEC": how template alerts and lists name an options trade. */
-export function optionInstrumentLabel(symbol: string, contract: OptionContract, now?: Date): string {
-  return `${contractLabel(symbol, contract)} · ${formatExpiry(contract.expiry, now)}`;
+export function optionInstrumentLabel(
+  symbol: string,
+  contract: OptionContract,
+  now?: Date,
+  labels?: OptionLabels,
+): string {
+  return `${contractLabel(symbol, contract, labels)} · ${formatExpiry(contract.expiry, now)}`;
 }
 
+/** A contract as the API returns it on a trade: with the naming the trade was published with. */
+export type TradeOption = OptionContract & { labels?: OptionLabels };
+
 /** What a trade is called on cards and lists: its contract for options ("NIFTY 24500 CE"), otherwise its symbol. */
-export function tradeName(trade: { symbol: string; option?: OptionContract | null }): string {
-  return trade.option ? contractLabel(trade.symbol, trade.option) : trade.symbol;
+export function tradeName(trade: { symbol: string; option?: TradeOption | null }): string {
+  return trade.option ? contractLabel(trade.symbol, trade.option, trade.option.labels) : trade.symbol;
+}
+
+/** "Regular BUY", or the options strategy: how a trade's kind is named beside its instrument. */
+export function tradeKindLabel(trade: { direction: Direction | null; option?: OptionContract | null }): string {
+  if (trade.option && trade.direction) return optionStrategyLabel(trade.direction, trade.option.right);
+  return trade.direction ? `Regular ${trade.direction}` : 'Regular';
 }
 
 /** "Buy Call", "Sell Put" and the other two. */
@@ -129,6 +198,7 @@ export function optionSignalAlert(input: {
   direction: Direction;
   symbol: string;
   option: OptionContract;
+  labels?: OptionLabels;
   entry: string;
   stop: string | null;
   targets: string[];
@@ -137,7 +207,7 @@ export function optionSignalAlert(input: {
 }): { title: string; body: string } {
   const title = `${input.prefix}${input.priority === 'PRIORITY' ? 'PRIORITY · ' : ''}${optionsSideLabel(input.direction)}`;
   const lines = [
-    contractLabel(input.symbol, input.option),
+    contractLabel(input.symbol, input.option, input.labels),
     `Expiry: ${formatExpiry(input.option.expiry, input.now)}`,
     input.stop ? `Entry: ${input.entry} | SL: ${input.stop}` : `Entry: ${input.entry}`,
     ...input.targets.map((t, i) => `Target ${i + 1}: ${t}`),
