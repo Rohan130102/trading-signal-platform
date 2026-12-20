@@ -94,6 +94,17 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
               {!info.signupOpen && visitor === 'guest' && (
                 <p className="mt-3 text-sm text-muted">New sign-ups are paused. Contact us to join.</p>
               )}
+              {info.androidApp && visitor !== 'app' && (
+                <Link
+                  href="/download"
+                  className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-semibold hover:underline"
+                  data-testid="android-app-link"
+                >
+                  <Smartphone className="size-4 text-buy" aria-hidden />
+                  Get the Android app
+                  <ArrowRight className="size-4" aria-hidden />
+                </Link>
+              )}
             </div>
             <SignalPreview className="mx-auto w-full max-w-md lg:max-w-none" />
           </div>
@@ -203,6 +214,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         supportContact={info.supportContact}
         regulatoryStatement={info.regulatoryStatement}
         results={info.publicResultsAvailable}
+        android={info.androidApp !== null}
         visitor={visitor}
       />
     </div>

@@ -3,6 +3,8 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { AdminController } from './admin/admin.controller.js';
 import { AdminsController } from './admins/admins.controller.js';
 import { AdminsService } from './admins/admins.service.js';
+import { AppDownloadsController } from './app-downloads/app-downloads.controller.js';
+import { AppDownloadsService } from './app-downloads/app-downloads.service.js';
 import { AppUpdatesController } from './app-updates/app-updates.controller.js';
 import { AppUpdatesService } from './app-updates/app-updates.service.js';
 import { AnnouncementsController } from './announcements/announcements.controller.js';
@@ -87,12 +89,14 @@ export const CONTROLLERS = [
   AdminController,
   PublicController,
   AppUpdatesController,
+  AppDownloadsController,
   HealthController,
 ];
 
 const SERVICES = [
   PrismaService,
   AppUpdatesService,
+  AppDownloadsService,
   ListenerService,
   AuditService,
   SettingsService,

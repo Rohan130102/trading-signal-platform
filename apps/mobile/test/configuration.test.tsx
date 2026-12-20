@@ -102,6 +102,7 @@ const info = (overrides: Partial<PublicInfo> = {}): PublicInfo => ({
   dataResetAt: null,
   signupOpen: true,
   signupAvailable: true,
+  androidApp: null,
   ...overrides,
 });
 

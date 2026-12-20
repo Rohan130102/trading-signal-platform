@@ -1,6 +1,7 @@
 import { Controller, Get, Header } from '@nestjs/common';
 import { performanceQuery, signupAvailable } from '@signaldesk/domain';
 import type { z } from 'zod';
+import { AppDownloadsService, describeRelease } from '../app-downloads/app-downloads.service.js';
 import { notFound, Public, Summary, ZQuery } from '../common/http.js';
 import { EmailTransport } from '../email/email-transport.js';
 import { PerformanceService } from '../performance/performance.service.js';
@@ -13,6 +14,7 @@ export class PublicController {
     private readonly settings: SettingsService,
     private readonly performance: PerformanceService,
     private readonly email: EmailTransport,
+    private readonly downloads: AppDownloadsService,
   ) {}
 
   @Get('info')
@@ -21,6 +23,7 @@ export class PublicController {
   async info() {
     const s = await this.settings.get();
     const gate = await this.performance.publicGate();
+    const android = await this.downloads.latestAndroid();
     return {
       serviceName: s.serviceName,
       serviceDescription: s.serviceDescription,
@@ -36,6 +39,7 @@ export class PublicController {
       dataResetAt: s.dataResetAt?.toISOString() ?? null,
       signupOpen: s.signupOpen,
       signupAvailable: signupAvailable(s.signupOpen, await this.email.status()),
+      androidApp: android ? describeRelease(android) : null,
     };
   }
 

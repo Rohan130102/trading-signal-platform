@@ -35,6 +35,8 @@ declare module 'vitest' {
       /** Where app updates are published, and the public half of the key that signs them. */
       updatesDir: string;
       updatesPublicKey: string;
+      /** Where APKs for the website's download page are published. */
+      downloadsDir: string;
       adminCookie: string;
       adminId: string;
     };
@@ -75,6 +77,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
   const certDir = mkdtempSync(join(tmpdir(), 'sd-test-cert-'));
   const mailDir = mkdtempSync(join(tmpdir(), 'sd-test-mail-'));
   const updatesDir = mkdtempSync(join(tmpdir(), 'sd-test-updates-'));
+  const downloadsDir = mkdtempSync(join(tmpdir(), 'sd-test-downloads-'));
   const updateKeys = generateKeyPairSync('rsa', {
     modulusLength: 2048,
     publicKeyEncoding: { type: 'spki', format: 'pem' },
@@ -122,6 +125,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     EMAIL_CODE_IP_LIMIT_PER_HOUR: '100000',
     APP_UPDATES_DIR: updatesDir,
     APP_UPDATES_SIGNING_KEY: Buffer.from(updateKeys.privateKey).toString('base64'),
+    APP_DOWNLOADS_DIR: downloadsDir,
   };
 
   execFileSync('npx', ['prisma', 'migrate', 'deploy'], { cwd: apiDir, env: baseEnv, stdio: 'pipe' });
@@ -363,6 +367,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     mailDir,
     updatesDir,
     updatesPublicKey: updateKeys.publicKey,
+    downloadsDir,
     adminCookie,
     adminId: me.id,
   });
@@ -385,5 +390,6 @@ export default async function setup(project: TestProject): Promise<() => Promise
     rmSync(certDir, { recursive: true, force: true });
     rmSync(mailDir, { recursive: true, force: true });
     rmSync(updatesDir, { recursive: true, force: true });
+    rmSync(downloadsDir, { recursive: true, force: true });
   };
 }

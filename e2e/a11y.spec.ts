@@ -37,6 +37,7 @@ for (const theme of ['dark', 'light'] as const) {
       for (const [path, label] of [
         ['/', 'home'],
         ['/disclosures', 'disclosures'],
+        ['/download', 'download'],
         ['/login', 'login'],
       ] as const) {
         await page.goto(path);

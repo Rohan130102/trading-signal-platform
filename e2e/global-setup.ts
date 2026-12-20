@@ -41,6 +41,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   await pg.createDatabase('signaldesk_e2e');
   const databaseUrl = `postgresql://signaldesk:signaldesk@localhost:${PG_PORT}/signaldesk_e2e`;
   const vapid = webpush.generateVAPIDKeys();
+  // An APK for the website's download page. The bytes only stand in for one: nothing installs it.
+  const downloadsDir = mkdtempSync(join(tmpdir(), 'sd-e2e-downloads-'));
+  const apkDir = join(downloadsDir, 'android', '20261220T120000Z');
+  mkdirSync(apkDir, { recursive: true });
+  writeFileSync(join(apkDir, 'app.apk'), randomBytes(300_000));
+  writeFileSync(join(apkDir, 'release.json'), JSON.stringify({ version: '1.0.0' }));
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     NODE_ENV: 'test',
@@ -58,6 +64,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     RATE_LIMIT_PER_MINUTE: '1000000',
     // Nothing leaves this machine: the only allowed push host refuses connections.
     PUSH_ENDPOINT_ALLOWLIST: 'localhost',
+    APP_DOWNLOADS_DIR: downloadsDir,
   };
   execFileSync('npx', ['prisma', 'migrate', 'deploy'], { cwd: apiDir, env, stdio: 'pipe' });
   execFileSync('node', ['dist/scripts/seed.js'], { cwd: apiDir, env, stdio: 'pipe' });
@@ -70,7 +77,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   if (!temp) throw new Error('No temporary password');
 
   mkdirSync(resolve(root, 'e2e/.state'), { recursive: true });
-  writeFileSync(resolve(root, 'e2e/.state/admin.json'), JSON.stringify({ login: 'owner', temp, databaseUrl }));
+  writeFileSync(
+    resolve(root, 'e2e/.state/admin.json'),
+    JSON.stringify({ login: 'owner', temp, databaseUrl, downloadsDir }),
+  );
 
   const children: ChildProcess[] = [
     spawn('node', ['dist/main.js'], { cwd: apiDir, env, stdio: 'ignore' }),
@@ -96,5 +106,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await new Promise((r) => setTimeout(r, 800));
     await pg.stop().catch(() => undefined);
     rmSync(dataDir, { recursive: true, force: true });
+    rmSync(downloadsDir, { recursive: true, force: true });
   };
 }

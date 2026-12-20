@@ -389,6 +389,7 @@ export default async function AboutPage({
         supportContact={info.supportContact}
         regulatoryStatement={results?.disclosures.regulatoryStatement || info.regulatoryStatement}
         results={info.publicResultsAvailable}
+        android={info.androidApp !== null}
         visitor={visitor}
       />
     </div>

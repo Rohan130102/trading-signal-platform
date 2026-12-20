@@ -56,8 +56,11 @@ services:
       # Over-the-air app updates (docs/DEPLOYMENT.md, "App updates"): on only when the signing key is in .env.
       APP_UPDATES_DIR: ${APP_UPDATES_SIGNING_KEY:+/data/app-updates}
       APP_UPDATES_SIGNING_KEY: ${APP_UPDATES_SIGNING_KEY:-}
+      # The Android APK the website offers (docs/DEPLOYMENT.md, "Android app download"). Empty folder: none offered.
+      APP_DOWNLOADS_DIR: /data/app-downloads
     volumes:
       - ./app-updates:/data/app-updates:ro
+      - ./app-downloads:/data/app-downloads:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
